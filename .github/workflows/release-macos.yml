@@ -1,0 +1,36 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Grabby.app
+        run: |
+          mkdir -p dist
+          INSTALL_DIR="${PWD}/dist" SIGN_IDENTITY="-" ./macos/scripts/build-app.sh
+          ditto -c -k --sequesterRsrc --keepParent dist/Grabby.app dist/Grabby-macOS.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Grabby-macOS
+          path: dist/Grabby-macOS.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Grabby-macOS.zip
+          generate_release_notes: true

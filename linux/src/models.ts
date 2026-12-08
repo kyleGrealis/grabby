@@ -1,0 +1,238 @@
+export type ToolName =
+  | "select"
+  | "arrow"
+  | "rectangle"
+  | "step"
+  | "text"
+  | "blur"
+  | "spotlight"
+  | "crop";
+
+export type DragHandle = "arrowStart" | "arrowEnd" | "tl" | "tr" | "bl" | "br";
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface ColorSwatch {
+  id: string;
+  name: string;
+  hex: string;
+}
+
+export const COLOR_PRESETS: readonly ColorSwatch[] = [
+  { id: "red", name: "Red", hex: "#f54236" },
+  { id: "orange", name: "Orange", hex: "#ff9400" },
+  { id: "yellow", name: "Yellow", hex: "#facc1f" },
+  { id: "green", name: "Green", hex: "#2ecc70" },
+  { id: "blue", name: "Blue", hex: "#0a84ff" },
+  { id: "purple", name: "Purple", hex: "#b052de" },
+  { id: "white", name: "White", hex: "#ffffff" },
+  { id: "black", name: "Black", hex: "#1a1a1f" },
+];
+
+export const TOOL_DEFS: readonly { id: ToolName; label: string; key: string; svg: string }[] = [
+  {
+    id: "select",
+    label: "Select",
+    key: "V",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-7 2-3 7z"/></svg>',
+  },
+  {
+    id: "arrow",
+    label: "Arrow",
+    key: "A",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/></svg>',
+  },
+  {
+    id: "rectangle",
+    label: "Box",
+    key: "R",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/></svg>',
+  },
+  {
+    id: "step",
+    label: "Step",
+    key: "N",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><text x="12" y="16" text-anchor="middle" font-size="12" font-weight="700">1</text></svg>',
+  },
+  {
+    id: "text",
+    label: "Text",
+    key: "T",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M12 6v13M8 19h8"/></svg>',
+  },
+  {
+    id: "blur",
+    label: "Blur",
+    key: "B",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="5" height="5" rx="1"/><rect x="10" y="10" width="5" height="5" rx="1"/><rect x="15" y="4" width="5" height="5" rx="1"/><rect x="4" y="15" width="5" height="5" rx="1"/><rect x="15" y="15" width="5" height="5" rx="1"/></svg>',
+  },
+  {
+    id: "spotlight",
+    label: "Spotlight",
+    key: "S",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
+  },
+  {
+    id: "crop",
+    label: "Crop",
+    key: "C",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>',
+  },
+];
+
+export type FrameBackdrop = "slate" | "ocean" | "sunset" | "light";
+
+export const FRAME_GRADIENTS: Record<FrameBackdrop, [string, string]> = {
+  slate: ["#1c212e", "#333d52"],
+  ocean: ["#143d6b", "#247a9e"],
+  sunset: ["#d95247", "#f59e42"],
+  light: ["#edf0f5", "#dbe0eb"],
+};
+
+export interface FrameStyle {
+  enabled: boolean;
+  padding: number;
+  cornerRadius: number;
+  shadowRadius: number;
+  background: FrameBackdrop;
+}
+
+export interface Annotation {
+  id: string;
+  kind: "arrow" | "rectangle" | "step" | "text" | "blur" | "spotlight";
+  color: ColorSwatch;
+  strokeWidth: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  number?: number;
+  text?: string;
+  fontSize?: number;
+  pixelScale?: number;
+}
+
+export interface EditorSnapshot {
+  annotations: Annotation[];
+  cropRect: Rect | null;
+  outputScale: number;
+  frame: FrameStyle;
+}
+
+export function normalizeRect(x1: number, y1: number, x2: number, y2: number): Rect {
+  return {
+    x: Math.min(x1, x2),
+    y: Math.min(y1, y2),
+    w: Math.abs(x2 - x1),
+    h: Math.abs(y2 - y1),
+  };
+}
+
+export function annotationRect(a: Annotation): Rect {
+  return normalizeRect(a.x1, a.y1, a.x2, a.y2);
+}
+
+export function annotationBounds(a: Annotation): Rect {
+  if (a.kind === "arrow") {
+    const r = annotationRect(a);
+    return { x: r.x - 14, y: r.y - 14, w: r.w + 28, h: r.h + 28 };
+  }
+  if (a.kind === "rectangle" || a.kind === "blur" || a.kind === "spotlight") {
+    return annotationRect(a);
+  }
+  if (a.kind === "step") {
+    const r = 22;
+    return { x: a.x1 - r, y: a.y1 - r, w: r * 2, h: r * 2 };
+  }
+  const fs = a.fontSize ?? 24;
+  const label = a.text || "Note";
+  return {
+    x: a.x1,
+    y: a.y1,
+    w: Math.max(84, label.length * fs * 0.62 + 28),
+    h: fs + 20,
+  };
+}
+
+export function annotationHandles(a: Annotation): Array<{ handle: DragHandle; pt: Point }> {
+  if (a.kind === "arrow") {
+    return [
+      { handle: "arrowStart", pt: { x: a.x1, y: a.y1 } },
+      { handle: "arrowEnd", pt: { x: a.x2, y: a.y2 } },
+    ];
+  }
+  if (a.kind === "rectangle" || a.kind === "blur" || a.kind === "spotlight") {
+    const r = annotationRect(a);
+    return [
+      { handle: "tl", pt: { x: r.x, y: r.y } },
+      { handle: "tr", pt: { x: r.x + r.w, y: r.y } },
+      { handle: "bl", pt: { x: r.x, y: r.y + r.h } },
+      { handle: "br", pt: { x: r.x + r.w, y: r.y + r.h } },
+    ];
+  }
+  return [];
+}
+
+export function hitTestHandle(a: Annotation, p: Point, tol: number): DragHandle | null {
+  for (const { handle, pt } of annotationHandles(a)) {
+    if (Math.hypot(p.x - pt.x, p.y - pt.y) <= tol) {
+      return handle;
+    }
+  }
+  return null;
+}
+
+function distToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 0.001) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+export function hitTestBody(a: Annotation, p: Point, tol: number): boolean {
+  if (a.kind === "arrow") {
+    return distToSegment(p, { x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }) <= Math.max(tol, a.strokeWidth * 2.5);
+  }
+  if (a.kind === "step") {
+    return Math.hypot(p.x - a.x1, p.y - a.y1) <= 26;
+  }
+  const b = annotationBounds(a);
+  const pad = a.kind === "rectangle" ? tol : 6;
+  return p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad;
+}
+
+export function translateAnnotation(a: Annotation, dx: number, dy: number): Annotation {
+  return {
+    ...a,
+    x1: a.x1 + dx,
+    y1: a.y1 + dy,
+    x2: a.x2 + dx,
+    y2: a.y2 + dy,
+  };
+}
+
+export function updateAnnotationHandle(a: Annotation, handle: DragHandle, p: Point): Annotation {
+  if (a.kind === "arrow") {
+    return handle === "arrowStart" ? { ...a, x1: p.x, y1: p.y } : { ...a, x2: p.x, y2: p.y };
+  }
+  const r = annotationRect(a);
+  const x2 = r.x + r.w;
+  const y2 = r.y + r.h;
+  if (handle === "tl") return { ...a, x1: p.x, y1: p.y, x2, y2 };
+  if (handle === "tr") return { ...a, x1: r.x, y1: p.y, x2: p.x, y2 };
+  if (handle === "bl") return { ...a, x1: p.x, y1: r.y, x2, y2: p.y };
+  if (handle === "br") return { ...a, x1: r.x, y1: r.y, x2: p.x, y2: p.y };
+  return a;
+}

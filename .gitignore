@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+.DS_Store
+*.xcodeproj
+linux/node_modules/
+linux/dist/
+linux/src-tauri/target/
+linux/src-tauri/gen/
