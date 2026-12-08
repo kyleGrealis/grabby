@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Annotation,
@@ -24,14 +25,24 @@ import {
 import { renderAnnotatedCanvas } from "./renderer.ts";
 
 interface InitialPayload {
-  data_url: string;
+  data_url: string | null;
   path: string | null;
+  auto_record: boolean;
+  recorded_path: string | null;
 }
 
 interface RecentCapture {
   path: string;
   name: string;
-  data_url: string;
+  ext: string;
+  data_url: string | null;
+}
+
+interface GrabbyPrefs {
+  include_cursor: boolean;
+  theme: "dark" | "light";
+  recording_format: "mp4" | "gif";
+  dismissed_recents: string[];
 }
 
 const canvas = document.getElementById("editor-canvas") as HTMLCanvasElement;
@@ -47,6 +58,21 @@ const resetCropBtn = document.getElementById("btn-reset-crop") as HTMLButtonElem
 const undoBtn = document.getElementById("btn-undo") as HTMLButtonElement;
 const redoBtn = document.getElementById("btn-redo") as HTMLButtonElement;
 const trayBtn = document.getElementById("btn-tray") as HTMLButtonElement;
+const cursorBtn = document.getElementById("btn-cursor") as HTMLButtonElement;
+const themeBtn = document.getElementById("btn-theme") as HTMLButtonElement;
+const recordBtn = document.getElementById("btn-record") as HTMLButtonElement;
+const recBar = document.getElementById("recording-bar")!;
+const recTimerEl = document.getElementById("rec-timer")!;
+const recFmtMp4Btn = document.getElementById("rec-fmt-mp4") as HTMLButtonElement;
+const recFmtGifBtn = document.getElementById("rec-fmt-gif") as HTMLButtonElement;
+const recStateLabel = document.getElementById("rec-state-label")!;
+const recStopBtn = document.getElementById("btn-rec-stop") as HTMLButtonElement;
+const recDiscardBtn = document.getElementById("btn-rec-discard") as HTMLButtonElement;
+const savedRecBar = document.getElementById("saved-recording-bar")!;
+const savedRecLabel = document.getElementById("saved-rec-label")!;
+const savedOpenBtn = document.getElementById("btn-saved-open") as HTMLButtonElement;
+const savedGifBtn = document.getElementById("btn-saved-gif") as HTMLButtonElement;
+const savedDismissBtn = document.getElementById("btn-saved-dismiss") as HTMLButtonElement;
 const trayEl = document.getElementById("recent-tray")!;
 const statusLeft = document.getElementById("status-left")!;
 const textDialog = document.getElementById("text-dialog") as HTMLDialogElement;
@@ -72,6 +98,15 @@ let frame: FrameStyle = {
 };
 let trayVisible = true;
 let statusMessage = "Saves to ~/Pictures/Grabby/";
+let prefs: GrabbyPrefs = {
+  include_cursor: true,
+  theme: "dark",
+  recording_format: "mp4",
+  dismissed_recents: [],
+};
+let isRecording = false;
+let recSeconds = 0;
+let recTimerHandle: number | null = null;
 
 const undoStack: EditorSnapshot[] = [];
 const redoStack: EditorSnapshot[] = [];
@@ -153,7 +188,79 @@ function syncToolbar(): void {
   undoBtn.disabled = undoStack.length === 0;
   redoBtn.disabled = redoStack.length === 0;
   trayBtn.classList.toggle("active", trayVisible);
+  cursorBtn.classList.toggle("active", prefs.include_cursor);
+  recordBtn.classList.toggle("recording", isRecording);
+  recFmtMp4Btn.classList.toggle("active", prefs.recording_format === "mp4");
+  recFmtGifBtn.classList.toggle("active", prefs.recording_format === "gif");
   updateStatus();
+}
+
+function applyTheme(theme: "dark" | "light"): void {
+  document.documentElement.dataset.theme = theme;
+  themeBtn.dataset.tip = theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+  draw();
+}
+
+function formatTimer(secs: number): string {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+async function beginRecording(): Promise<void> {
+  if (isRecording) return;
+  try {
+    const started = await invoke<boolean>("start_recording");
+    if (!started) return;
+    isRecording = true;
+    recSeconds = 0;
+    recTimerEl.textContent = "00:00";
+    recStateLabel.textContent = "Recording region...";
+    recStopBtn.disabled = false;
+    recDiscardBtn.disabled = false;
+    recBar.classList.remove("hidden");
+    syncToolbar();
+    recTimerHandle = window.setInterval(() => {
+      recSeconds += 1;
+      recTimerEl.textContent = formatTimer(recSeconds);
+    }, 1000);
+  } catch (err) {
+    updateStatus(`Record failed: ${String(err)}`);
+  }
+}
+
+async function finishRecording(discard: boolean): Promise<void> {
+  if (!isRecording) return;
+  if (recTimerHandle !== null) {
+    window.clearInterval(recTimerHandle);
+    recTimerHandle = null;
+  }
+  recStopBtn.disabled = true;
+  recDiscardBtn.disabled = true;
+  if (!discard && prefs.recording_format === "gif") {
+    recStateLabel.textContent = "Exporting GIF...";
+  }
+  try {
+    const saved = await invoke<string | null>("stop_recording", {
+      format: prefs.recording_format,
+      discard,
+    });
+    isRecording = false;
+    recBar.classList.add("hidden");
+    syncToolbar();
+    if (saved) {
+      const name = saved.split("/").pop() ?? saved;
+      updateStatus(`Saved ${name} (copied)`, true);
+      await reloadRecentTray();
+    } else if (discard) {
+      updateStatus("Recording discarded");
+    }
+  } catch (err) {
+    isRecording = false;
+    recBar.classList.add("hidden");
+    syncToolbar();
+    updateStatus(`Stop recording failed: ${String(err)}`);
+  }
 }
 
 function updateStatus(msg?: string, ok = false): void {
@@ -223,7 +330,7 @@ function draw(): void {
     canvas.height = Math.round(cssH * dpr);
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = "#121418";
+  ctx.fillStyle = prefs.theme === "light" ? "#e7e9ef" : "#121418";
   ctx.fillRect(0, 0, cssW, cssH);
 
   if (!sourceImage) return;
@@ -610,33 +717,148 @@ async function loadFromDataUrl(dataUrl: string, path: string | null): Promise<vo
 async function reloadRecentTray(): Promise<void> {
   const recents = await invoke<RecentCapture[]>("list_recent_captures", { limit: 24 });
   trayEl.replaceChildren();
+
+  const controls = document.createElement("div");
+  controls.className = "tray-controls";
+
+  const title = document.createElement("span");
+  title.className = "tray-title";
+  title.textContent = "Recents";
+  controls.appendChild(title);
+
+  if (recents.length > 0) {
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "tray-mini-btn";
+    clearBtn.textContent = "Clear";
+    clearBtn.title = "Hide all items from recents tray (files stay in ~/Pictures/Grabby)";
+    clearBtn.addEventListener("click", async () => {
+      const paths = recents.map((r) => r.path);
+      await invoke("dismiss_recents", { paths });
+      prefs = await invoke<GrabbyPrefs>("get_prefs");
+      await reloadRecentTray();
+    });
+    controls.appendChild(clearBtn);
+  }
+
+  if (prefs.dismissed_recents.length > 0) {
+    const restoreBtn = document.createElement("button");
+    restoreBtn.type = "button";
+    restoreBtn.className = "tray-mini-btn";
+    restoreBtn.textContent = "Restore";
+    restoreBtn.title = "Restore hidden recents";
+    restoreBtn.addEventListener("click", async () => {
+      await invoke("restore_recents");
+      prefs = await invoke<GrabbyPrefs>("get_prefs");
+      await reloadRecentTray();
+    });
+    controls.appendChild(restoreBtn);
+  }
+
+  const scroll = document.createElement("div");
+  scroll.className = "tray-scroll";
+
   for (const item of recents) {
+    const wrap = document.createElement("div");
+    wrap.className = "thumb-wrap";
+
     const btn = document.createElement("button");
+    btn.type = "button";
     btn.className = "thumb-btn";
     if (lastSavedPath === item.path) btn.classList.add("active");
     btn.title = item.name;
 
-    const img = document.createElement("img");
-    img.src = item.data_url;
-    img.alt = item.name;
-    const lbl = document.createElement("span");
-    lbl.textContent = item.name.replace(/^Grabby_/, "").replace(/\.png$/i, "");
+    const media = document.createElement("div");
+    media.className = "thumb-media";
 
-    btn.append(img, lbl);
+    if (item.data_url) {
+      const img = document.createElement("img");
+      img.src = item.data_url;
+      img.alt = item.name;
+      media.appendChild(img);
+    } else {
+      const icon = document.createElement("span");
+      icon.className = "thumb-video-icon";
+      icon.textContent = "▶";
+      media.appendChild(icon);
+    }
+
+    if (item.ext !== "png") {
+      const badge = document.createElement("span");
+      badge.className = "thumb-badge";
+      badge.textContent = item.ext.toUpperCase();
+      media.appendChild(badge);
+    }
+
+    const lbl = document.createElement("span");
+    lbl.textContent = item.name.replace(/^Grabby_/, "").replace(/\.(png|mp4|gif)$/i, "");
+
+    btn.append(media, lbl);
     btn.addEventListener("click", async () => {
+      if (item.ext !== "png") {
+        await invoke("open_path_external", { path: item.path });
+        return;
+      }
       if (lastSavedPath === item.path) return;
       const url = await invoke<string>("load_image_file", { path: item.path });
       await loadFromDataUrl(url, item.path);
     });
-    trayEl.appendChild(btn);
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "thumb-dismiss";
+    dismissBtn.textContent = "×";
+    dismissBtn.title = "Hide from recents (keeps file on disk)";
+    dismissBtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      await invoke("dismiss_recents", { paths: [item.path] });
+      prefs = await invoke<GrabbyPrefs>("get_prefs");
+      await reloadRecentTray();
+    });
+
+    wrap.append(btn, dismissBtn);
+    scroll.appendChild(wrap);
   }
-  trayEl.classList.toggle("hidden", !trayVisible || recents.length === 0);
+
+  trayEl.append(controls, scroll);
+  const hasContent = recents.length > 0 || prefs.dismissed_recents.length > 0;
+  trayEl.classList.toggle("hidden", !trayVisible || !hasContent);
 }
 
 // Toolbar event listeners
 document.getElementById("btn-new")!.addEventListener("click", async () => {
   const captured = await invoke<string | null>("capture_region", { fullscreen: false });
   if (captured) await loadFromDataUrl(captured, null);
+});
+recordBtn.addEventListener("click", () => {
+  if (isRecording) {
+    void finishRecording(false);
+  } else {
+    void beginRecording();
+  }
+});
+recFmtMp4Btn.addEventListener("click", async () => {
+  prefs.recording_format = "mp4";
+  await invoke("set_recording_format", { format: "mp4" });
+  syncToolbar();
+});
+recFmtGifBtn.addEventListener("click", async () => {
+  prefs.recording_format = "gif";
+  await invoke("set_recording_format", { format: "gif" });
+  syncToolbar();
+});
+recStopBtn.addEventListener("click", () => void finishRecording(false));
+recDiscardBtn.addEventListener("click", () => void finishRecording(true));
+cursorBtn.addEventListener("click", async () => {
+  prefs.include_cursor = !prefs.include_cursor;
+  await invoke("set_include_cursor", { enabled: prefs.include_cursor });
+  syncToolbar();
+  updateStatus(prefs.include_cursor ? "Cursor included in captures" : "Cursor hidden in captures");
+});
+themeBtn.addEventListener("click", async () => {
+  prefs.theme = prefs.theme === "dark" ? "light" : "dark";
+  await invoke("set_theme", { theme: prefs.theme });
+  applyTheme(prefs.theme);
 });
 strokeSelect.addEventListener("change", () => {
   strokeWidth = Number(strokeSelect.value);
@@ -736,10 +958,77 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 
+let lastRecordedPath: string | null = null;
+
+function showSavedRecordingBar(mp4Path: string): void {
+  lastRecordedPath = mp4Path;
+  const name = mp4Path.split("/").pop() ?? mp4Path;
+  savedRecLabel.textContent = `Saved ${name} (copied to clipboard)`;
+  savedGifBtn.disabled = false;
+  savedGifBtn.textContent = "Export GIF";
+  savedRecBar.classList.remove("hidden");
+  updateStatus(`Saved ${name} (copied)`, true);
+}
+
+savedOpenBtn.addEventListener("click", async () => {
+  if (!lastRecordedPath) return;
+  try {
+    await invoke("open_path_external", { path: lastRecordedPath });
+  } catch (err) {
+    updateStatus(`Open failed: ${String(err)}`);
+  }
+});
+
+savedGifBtn.addEventListener("click", async () => {
+  if (!lastRecordedPath) return;
+  savedGifBtn.disabled = true;
+  savedGifBtn.textContent = "Exporting GIF...";
+  try {
+    const gifPath = await invoke<string>("export_gif_from_mp4", { mp4Path: lastRecordedPath });
+    const name = gifPath.split("/").pop() ?? gifPath;
+    savedRecLabel.textContent = `Exported ${name} (copied to clipboard)`;
+    savedGifBtn.textContent = "GIF Exported";
+    updateStatus(`Exported ${name} (copied)`, true);
+    await reloadRecentTray();
+  } catch (err) {
+    savedGifBtn.disabled = false;
+    savedGifBtn.textContent = "Export GIF";
+    updateStatus(`GIF export failed: ${String(err)}`);
+  }
+});
+
+savedDismissBtn.addEventListener("click", () => {
+  savedRecBar.classList.add("hidden");
+});
+
+void listen<InitialPayload>("load-external-payload", async (event) => {
+  const payload = event.payload;
+  if (payload.data_url) {
+    await loadFromDataUrl(payload.data_url, payload.path);
+  } else {
+    await reloadRecentTray();
+  }
+  if (payload.recorded_path) {
+    showSavedRecordingBar(payload.recorded_path);
+  } else {
+    savedRecBar.classList.add("hidden");
+  }
+});
+
 // Boot
 buildToolbarControls();
+prefs = await invoke<GrabbyPrefs>("get_prefs");
+applyTheme(prefs.theme);
 syncToolbar();
 const initial = await invoke<InitialPayload | null>("get_initial_image");
-if (initial) {
+if (initial?.data_url) {
   await loadFromDataUrl(initial.data_url, initial.path);
+} else {
+  await reloadRecentTray();
+}
+if (initial?.recorded_path) {
+  showSavedRecordingBar(initial.recorded_path);
+}
+if (initial?.auto_record) {
+  void beginRecording();
 }

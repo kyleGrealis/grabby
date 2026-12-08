@@ -6,13 +6,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var editorWindows: [NSWindow] = []
     private var hotkeyWindow: NSWindow?
     private var isCapturing = false
+    private var activeRecording: RecordingSessionController?
+    private var toastController: RecordingToastController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        AppPreferences.shared.applyAppearance()
         _ = CaptureService.shared.saveDirectory // ensure ~/Pictures/Grabby exists
         setupStatusItem()
         HotkeyManager.shared.register { [weak self] in
-            self?.triggerCapture(.interactive)
+            guard let self else { return }
+            if let rec = self.activeRecording {
+                Task { @MainActor in rec.stop(discard: false) }
+            } else {
+                self.triggerCapture(.interactive)
+            }
         }
     }
 
@@ -35,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             bringToFront(existing)
             return true
         }
-        if let latest = CaptureService.shared.recentCaptures(limit: 1).first,
+        if let latest = CaptureService.shared.recentCaptures(limit: 1, includeRecordings: false).first,
            let data = try? Data(contentsOf: latest),
            let image = NSImage(data: data),
            let rep = NSBitmapImageRep(data: data),
@@ -61,8 +69,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
     }
 
+    private func updateStatusIcon(recording: Bool) {
+        guard let button = statusItem?.button else { return }
+        let symbol = recording ? "record.circle.fill" : "viewfinder.circle.fill"
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "Grabby")
+        img?.isTemplate = !recording
+        button.image = img
+        button.contentTintColor = recording ? NSColor(srgbRed: 0.953, green: 0.545, blue: 0.659, alpha: 1.0) : nil
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+
+        if activeRecording != nil {
+            let stopItem = NSMenuItem(
+                title: "Stop Recording (\(HotkeyManager.shared.binding.displayString))",
+                action: #selector(stopRecordingAction),
+                keyEquivalent: ""
+            )
+            stopItem.target = self
+            menu.addItem(stopItem)
+            menu.addItem(.separator())
+        }
 
         let captureArea = NSMenuItem(
             title: "Capture Area / Window (\(HotkeyManager.shared.binding.displayString))",
@@ -80,6 +108,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureWin.target = self
         menu.addItem(captureWin)
 
+        let recordArea = NSMenuItem(
+            title: "Record Area (MP4 / GIF)",
+            action: #selector(recordAreaAction),
+            keyEquivalent: ""
+        )
+        recordArea.target = self
+        recordArea.isEnabled = (activeRecording == nil)
+        menu.addItem(recordArea)
+
         let captureDelayed = NSMenuItem(
             title: "Capture in 3 Seconds",
             action: #selector(captureDelayedAction),
@@ -91,19 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         let recentMenu = NSMenu()
-        let recent = CaptureService.shared.recentCaptures(limit: 8)
-        if recent.isEmpty {
-            let empty = NSMenuItem(title: "No captures yet", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            recentMenu.addItem(empty)
-        } else {
-            for url in recent {
-                let item = NSMenuItem(title: url.lastPathComponent, action: #selector(openRecentCapture(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = url
-                recentMenu.addItem(item)
-            }
-        }
+        populateRecentMenu(recentMenu)
         let recentRoot = NSMenuItem(title: "Recent Captures", action: nil, keyEquivalent: "")
         recentRoot.submenu = recentMenu
         menu.addItem(recentRoot)
@@ -117,6 +142,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(openFolder)
 
         menu.addItem(.separator())
+
+        let includeCursorItem = NSMenuItem(
+            title: "Include Cursor in Captures",
+            action: #selector(toggleIncludeCursor),
+            keyEquivalent: ""
+        )
+        includeCursorItem.target = self
+        includeCursorItem.state = AppPreferences.shared.includeCursor ? .on : .off
+        menu.addItem(includeCursorItem)
+
+        let recordAudioItem = NSMenuItem(
+            title: "Record Microphone Audio",
+            action: #selector(toggleRecordAudio),
+            keyEquivalent: ""
+        )
+        recordAudioItem.target = self
+        recordAudioItem.state = AppPreferences.shared.recordAudio ? .on : .off
+        menu.addItem(recordAudioItem)
+
+        let appearanceMenu = NSMenu()
+        for mode in AppAppearance.allCases {
+            let item = NSMenuItem(title: mode.title, action: #selector(selectAppearance(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = (AppPreferences.shared.appearance == mode) ? .on : .off
+            appearanceMenu.addItem(item)
+        }
+        let appearanceRoot = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+        appearanceRoot.submenu = appearanceMenu
+        menu.addItem(appearanceRoot)
 
         let setHotkey = NSMenuItem(
             title: "Set Hotkey (\(HotkeyManager.shared.binding.displayString))...",
@@ -141,13 +196,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         triggerCapture(.window)
     }
 
+    @objc private func recordAreaAction() {
+        triggerCapture(.record)
+    }
+
+    @objc private func stopRecordingAction() {
+        guard let rec = activeRecording else { return }
+        Task { @MainActor in rec.stop(discard: false) }
+    }
+
     @objc private func captureDelayedAction() {
         triggerCapture(.delayed(seconds: 3))
     }
 
+    private func populateRecentMenu(_ recentMenu: NSMenu) {
+        recentMenu.removeAllItems()
+        let recent = CaptureService.shared.recentCaptures(limit: 12, includeRecordings: true)
+        if recent.isEmpty {
+            let empty = NSMenuItem(title: "No captures yet", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            recentMenu.addItem(empty)
+        } else {
+            for url in recent {
+                let item = NSMenuItem(title: url.lastPathComponent, action: #selector(openRecentCapture(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = url
+                recentMenu.addItem(item)
+            }
+        }
+        if !AppPreferences.shared.dismissedRecentPaths.isEmpty {
+            recentMenu.addItem(.separator())
+            let restoreItem = NSMenuItem()
+            restoreItem.view = InlineMenuActionView(title: "Restore Hidden Recents") { [weak self, weak recentMenu] in
+                AppPreferences.shared.restoreDismissedRecents()
+                NotificationCenter.default.post(name: .grabbyRecentsDidChange, object: nil)
+                if let recentMenu {
+                    self?.populateRecentMenu(recentMenu)
+                }
+            }
+            recentMenu.addItem(restoreItem)
+        }
+    }
+
     @objc private func openRecentCapture(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL,
-              let data = try? Data(contentsOf: url),
+        guard let url = sender.representedObject as? URL else { return }
+        if url.pathExtension.lowercased() != "png" {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        guard let data = try? Data(contentsOf: url),
               let image = NSImage(data: data),
               let rep = NSBitmapImageRep(data: data),
               let cgImage = rep.cgImage else { return }
@@ -156,6 +253,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openCapturesFolder() {
         NSWorkspace.shared.open(CaptureService.shared.saveDirectory)
+    }
+
+    @objc private func toggleIncludeCursor() {
+        AppPreferences.shared.includeCursor.toggle()
+    }
+
+    @objc private func toggleRecordAudio() {
+        AppPreferences.shared.recordAudio.toggle()
+    }
+
+    @objc private func selectAppearance(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = AppAppearance(rawValue: raw) else { return }
+        AppPreferences.shared.appearance = mode
     }
 
     @objc private func openHotkeyRecorder() {
@@ -193,13 +304,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func triggerCapture(_ mode: CaptureMode) {
-        guard !isCapturing else { return }
+        guard !isCapturing, activeRecording == nil else { return }
         isCapturing = true
-        CaptureService.shared.capture(mode: mode) { [weak self] image, cgImage in
+        CaptureService.shared.capture(mode: mode) { [weak self] outcome in
             guard let self else { return }
             self.isCapturing = false
-            guard let image, let cgImage else { return }
-            self.openEditor(image: image, cgImage: cgImage, existingURL: nil)
+            switch outcome {
+            case .cancelled:
+                return
+            case let .image(image, cgImage):
+                self.openEditor(image: image, cgImage: cgImage, existingURL: nil)
+            case let .recordRegion(display, viewRect):
+                self.startRecording(display: display, viewRect: viewRect)
+            }
+        }
+    }
+
+    private func startRecording(display: FrozenDisplay, viewRect: CGRect) {
+        updateStatusIcon(recording: true)
+        let session = RecordingSessionController { [weak self] savedURL in
+            guard let self else { return }
+            self.activeRecording = nil
+            self.updateStatusIcon(recording: false)
+            if let savedURL {
+                CaptureService.shared.copyFileToClipboard(savedURL)
+                let toast = RecordingToastController()
+                self.toastController = toast
+                Task { @MainActor in
+                    toast.show(savedURL: savedURL)
+                }
+            }
+        }
+        activeRecording = session
+        Task { @MainActor in
+            session.start(display: display, viewRect: viewRect)
         }
     }
 
@@ -224,16 +362,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             viewModel: vm,
             recentTray: recentTray,
             hoverTip: hoverTip,
+            preferences: AppPreferences.shared,
             onNewCapture: { [weak self] in
                 self?.triggerCapture(.interactive)
             },
-            onOpenRecent: { [weak self] url in
+            onOpenRecent: { url in
+                if url.pathExtension.lowercased() != "png" {
+                    NSWorkspace.shared.open(url)
+                    return
+                }
                 guard let data = try? Data(contentsOf: url),
                       let img = NSImage(data: data),
                       let rep = NSBitmapImageRep(data: data),
                       let cg = rep.cgImage else { return }
-                windowRef?.close()
-                self?.openEditor(image: img, cgImage: cg, existingURL: url)
+                vm.replaceImage(image: img, cgImage: cg, url: url)
+                windowRef?.title = url.lastPathComponent
             },
             onClose: {
                 windowRef?.close()
@@ -263,6 +406,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         editorWindows.append(window)
         bringToFront(window)
+    }
+}
+
+extension Notification.Name {
+    static let grabbyRecentsDidChange = Notification.Name("com.kylegrealis.grabby.recentsDidChange")
+}
+
+/// Custom menu item view whose click runs an inline action without dismissing the open NSMenu.
+private final class InlineMenuActionView: NSView {
+    private let title: String
+    private let onClick: () -> Void
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
+
+    init(title: String, onClick: @escaping () -> Void) {
+        self.title = title
+        self.onClick = onClick
+        super.init(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        autoresizingMask = [.width]
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if bounds.contains(pt) {
+            onClick()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let highlightRect = bounds.insetBy(dx: 5, dy: 1)
+        if isHovered {
+            NSColor.selectedContentBackgroundColor.setFill()
+            NSBezierPath(roundedRect: highlightRect, xRadius: 4, yRadius: 4).fill()
+        }
+
+        let textColor: NSColor = isHovered ? .selectedMenuItemTextColor : .labelColor
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.menuFont(ofSize: 0),
+            .foregroundColor: textColor
+        ]
+        let nsTitle = NSString(string: title)
+        let size = nsTitle.size(withAttributes: attrs)
+        let y = ((bounds.height - size.height) / 2.0).rounded()
+        nsTitle.draw(at: NSPoint(x: 14, y: y), withAttributes: attrs)
     }
 }
 

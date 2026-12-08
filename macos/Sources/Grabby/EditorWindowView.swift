@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 final class KeyMonitorHolder {
@@ -10,11 +11,11 @@ final class RecentTrayModel: ObservableObject {
     @Published var items: [(url: URL, thumb: NSImage)] = []
 
     func reload() {
-        let urls = CaptureService.shared.recentCaptures(limit: 24)
+        let urls = CaptureService.shared.recentCaptures(limit: 24, includeRecordings: true)
         DispatchQueue.global(qos: .userInitiated).async {
             var loaded: [(URL, NSImage)] = []
             for url in urls {
-                if let img = NSImage(contentsOf: url) {
+                if let img = Self.thumbnail(for: url) {
                     loaded.append((url, img))
                 }
             }
@@ -22,6 +23,31 @@ final class RecentTrayModel: ObservableObject {
                 self.items = loaded
             }
         }
+    }
+
+    private static func thumbnail(for url: URL) -> NSImage? {
+        let ext = url.pathExtension.lowercased()
+        if ext == "mp4" {
+            let asset = AVURLAsset(url: url)
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 240, height: 160)
+            if let cg = try? gen.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil) {
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }
+            return NSImage(systemSymbolName: "video.fill", accessibilityDescription: "Video")
+        }
+        return NSImage(contentsOf: url)
+    }
+
+    func dismiss(_ url: URL) {
+        AppPreferences.shared.dismissRecent(url)
+        items.removeAll { $0.url == url }
+    }
+
+    func clearAll() {
+        AppPreferences.shared.dismissRecents(items.map(\.url))
+        items.removeAll()
     }
 }
 
@@ -82,6 +108,7 @@ struct EditorWindowView: View {
     @ObservedObject var viewModel: EditorViewModel
     @ObservedObject var recentTray = RecentTrayModel()
     @ObservedObject var hoverTip = HoverTipModel()
+    @ObservedObject var preferences = AppPreferences.shared
     let onNewCapture: () -> Void
     let onOpenRecent: (URL) -> Void
     let onClose: () -> Void
@@ -114,6 +141,9 @@ struct EditorWindowView: View {
                 handleKeyEvent(event)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .grabbyRecentsDidChange)) { _ in
+            recentTray.reload()
+        }
         .onDisappear {
             if let monitor = keyMonitorHolder.monitor {
                 NSEvent.removeMonitor(monitor)
@@ -123,41 +153,102 @@ struct EditorWindowView: View {
     }
 
     private var recentCapturesTray: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            HStack(spacing: 10) {
-                ForEach(recentTray.items, id: \.url) { entry in
-                    let isCurrent = viewModel.lastSavedURL == entry.url
-                    Button {
-                        if !isCurrent {
-                            onOpenRecent(entry.url)
-                        }
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(nsImage: entry.thumb)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 96, height: 58)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(
-                                            isCurrent ? Color.accentColor : Color.primary.opacity(0.18),
-                                            lineWidth: isCurrent ? 2.5 : 1
-                                        )
-                                )
-                            Text(shortLabel(for: entry.url))
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
-                                .lineLimit(1)
+        HStack(spacing: 0) {
+            VStack(spacing: 4) {
+                Text("Recents")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Button {
+                    recentTray.clearAll()
+                } label: {
+                    Text("Clear")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(Color.secondary.opacity(0.16))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Hide all items from recents tray (files stay in ~/Pictures/Grabby)")
+            }
+            .padding(.horizontal, 10)
+
+            Divider().frame(height: 64)
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                HStack(spacing: 10) {
+                    ForEach(recentTray.items, id: \.url) { entry in
+                        let isCurrent = viewModel.lastSavedURL == entry.url
+                        ZStack(alignment: .topTrailing) {
+                            Button {
+                                if !isCurrent {
+                                    onOpenRecent(entry.url)
+                                }
+                            } label: {
+                                VStack(spacing: 3) {
+                                    let ext = entry.url.pathExtension.uppercased()
+                                    ZStack(alignment: .bottomLeading) {
+                                        Image(nsImage: entry.thumb)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .frame(width: 96, height: 58)
+                                            .clipped()
+                                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6)
+                                                    .stroke(
+                                                        isCurrent ? Color.accentColor : Color.primary.opacity(0.18),
+                                                        lineWidth: isCurrent ? 2.5 : 1
+                                                    )
+                                            )
+                                        if ext != "PNG" {
+                                            Text(ext)
+                                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 2)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 4)
+                                                        .fill(Color.black.opacity(0.72))
+                                                )
+                                                .padding(4)
+                                        }
+                                    }
+                                    Text(shortLabel(for: entry.url))
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(entry.url.lastPathComponent)
+
+                            Button {
+                                recentTray.dismiss(entry.url)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 16, height: 16)
+                                    .background(
+                                        Circle()
+                                            .fill(Color.black.opacity(0.68))
+                                            .overlay(
+                                                Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.75)
+                                            )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(3)
+                            .help("Hide from recents (keeps file on disk)")
                         }
                     }
-                    .buttonStyle(.plain)
-                    .help(entry.url.lastPathComponent)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
         }
         .frame(height: 92)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
@@ -362,6 +453,21 @@ struct EditorWindowView: View {
             }
             .buttonStyle(.plain)
             .floatingTip("tray", "Recent captures tray", model: hoverTip)
+
+            // Light / Dark appearance toggle
+            Button {
+                preferences.toggleLightDark()
+            } label: {
+                Image(systemName: preferences.isEffectivelyDark ? "sun.max.fill" : "moon.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .floatingTip(
+                "appearance",
+                preferences.isEffectivelyDark ? "Switch to Light Mode" : "Switch to Dark Mode",
+                model: hoverTip
+            )
 
             Divider().frame(height: 20)
 

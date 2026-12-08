@@ -6,6 +6,24 @@ Entries are ordered chronologically with newest entries at the top.
 
 ---
 
+## 2026-12-08: Native `ScreenCaptureKit` Loupe Overlay & `SCStream` Mic Recording on macOS
+
+- **Context / Problem**: Apple's `/usr/sbin/screencapture -i` lacked a magnifier loupe, alignment guides, reliable tooltip/dropdown freezing with cursor preservation, and region video/GIF recording.
+- **Decision Taken**: Replaced macOS interactive capture with a `ScreenCaptureKit` (`SCScreenshotManager`) multi-display freeze rendered in borderless `.screenSaver` `NSPanel` overlays (104px 2.5x Catppuccin purple loupe, `Space` window snap, `R` record toggle, with `screencapture` fallback). Region recording uses `SCStream` + `AVAssetWriter` (H.264 video + optional macOS 15+ `SCStreamOutputType.microphone` AAC audio) and native `ImageIO` looping GIF export.
+- **Rationale & Trade-offs**: Zero external dependencies, preserves live cursor/tooltips/dropdowns natively, and keeps screenshots 1-step instant without post-drag confirmation bars.
+- **Related Files**: `macos/Sources/Grabby/CaptureOverlayController.swift`, `macos/Sources/Grabby/CaptureService.swift`, `macos/Sources/Grabby/ScreenRecorder.swift`, `macos/Sources/Grabby/AppPreferences.swift`
+
+---
+
+## 2026-12-08: Native `slurp` + Headless CLI Recording Toggle & Single-Instance Socket on Linux
+
+- **Context / Problem**: Attempting to replicate macOS's fullscreen 2.5x loupe inside a Tauri/WebKitGTK window caused Wayland/Niri `xdg_toplevel` startup blips, ~300ms WebKitGTK boot lag, single-monitor lock-in, and editor windows covering recorded areas.
+- **Decision Taken**: Keep native `wlr-layer-shell` `slurp` for region selection, handle `--record`/`--stop`/`--discard` in pure Rust CLI *before* Tauri boots (persisting `wf-recorder --audio` state in `$XDG_RUNTIME_DIR/grabby-rec.json`), open Grabby with frame 1 + 1-click GIF export only after recording stops, and route new captures to an already-open Grabby window over `$XDG_RUNTIME_DIR/grabby-app.sock`.
+- **Rationale & Trade-offs**: Matches native Wayland speed (<15ms, zero window blips, multi-monitor) across Niri, Hyprland, and Sway without compositor-specific rules. Trade-off is using a separate record hotkey (`grabby --record`) instead of an in-overlay `R` toggle on Linux.
+- **Related Files**: `linux/src-tauri/src/main.rs`, `linux/src/main.ts`, `linux/index.html`
+
+---
+
 ## 2026-12-07: Dual Native Architecture (Linux Tauri v2 + TypeScript, macOS SwiftUI + AppKit)
 
 - **Context / Problem**: Needed a fast, subscription-free screenshot and annotation tool with identical ergonomics across Linux/Wayland (`thinkMitters`) and macOS (`macMitters`) without Electron memory bloat.

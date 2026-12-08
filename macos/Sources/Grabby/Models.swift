@@ -304,9 +304,9 @@ struct EditorSnapshot: Equatable {
 }
 
 final class EditorViewModel: ObservableObject {
-    let sourceImage: NSImage
-    let sourceCGImage: CGImage
-    let imageSize: CGSize
+    @Published private(set) var sourceImage: NSImage
+    @Published private(set) var sourceCGImage: CGImage
+    @Published private(set) var imageSize: CGSize
 
     @Published var selectedTool: AnnotationTool = .arrow
     @Published var selectedColor: AnnotationColor = AnnotationColor.presets[0]
@@ -338,6 +338,20 @@ final class EditorViewModel: ObservableObject {
         self.sourceImage = image
         self.sourceCGImage = cgImage
         self.imageSize = CGSize(width: cgImage.width, height: cgImage.height)
+    }
+
+    func replaceImage(image: NSImage, cgImage: CGImage, url: URL?) {
+        sourceImage = image
+        sourceCGImage = cgImage
+        imageSize = CGSize(width: cgImage.width, height: cgImage.height)
+        annotations = []
+        selectedAnnotationID = nil
+        cropRect = nil
+        outputScale = 1.0
+        undoStack = []
+        redoStack = []
+        statusMessage = nil
+        lastSavedURL = url
     }
 
     private func currentSnapshot() -> EditorSnapshot {

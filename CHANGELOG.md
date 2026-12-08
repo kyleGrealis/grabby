@@ -5,7 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [Development]
+
+## [0.2.0] - 2026-12-08
+
+### Added
+- **Screen recording with MP4 and GIF export:** Record any screen area on both macOS and Linux, copy the saved clip straight to your clipboard, and convert recordings to looping GIFs with one click.
+- **Microphone audio recording:** Capture microphone audio during screen recordings on Linux (`wf-recorder --audio`, opening Grabby with a preview frame plus **Open Video** and **Export GIF** actions) and macOS (native `SCStream` AAC audio with a **Record Microphone Audio** menu bar toggle).
+- **2.5x magnifier loupe on macOS:** Region capture on macOS freezes all displays with a pixel-accurate 2.5x purple loupe, `Space` window snap, and `R` to switch into recording mode.
+- **Light/Dark appearance & cursor toggle:** Switch between Light and Dark themes (plus System on macOS) and choose whether to include your mouse cursor in captures, with preferences saved automatically.
+- **Recents tray management:** Hide individual items, clear the tray, or restore dismissed items inline, with PNG, MP4, and GIF captures all shown together.
+
+### Changed
+- **Single-instance capture swap on Linux:** Taking a new screenshot or finishing a recording while Grabby is already open now updates the existing window in-place instead of opening a second window.
+- **Instant headless recording toggle on Linux:** Running `grabby --record` starts and stops recording with zero window flash, styled Catppuccin `slurp` selection, and desktop notifications.
+- **Smooth recent switching on macOS:** Selecting a recent capture swaps it in-place without bouncing the editor window.
 
 ## [0.1.0] - 2026-12-07
 
