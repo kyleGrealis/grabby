@@ -1,6 +1,16 @@
-# Grabby
+<p align="center">
+  <img src="assets/grabby-logo.png" alt="Grabby logo" width="140" />
+</p>
 
-A fast, zero-bloat, open-source screenshot capture and annotation app for **Linux (Wayland)** and **macOS**, licensed under **GPL-3.0**.
+<h1 align="center">Grabby</h1>
+
+<p align="center">
+  A fast, zero-bloat, open-source screenshot capture and annotation app for <strong>Linux (Wayland)</strong> and <strong>macOS</strong>, licensed under <strong>GPL-3.0</strong>.
+</p>
+
+<p align="center">
+  <img src="assets/grabby-example.png" alt="Grabby annotated screenshot example" width="760" />
+</p>
 
 ## Features
 
