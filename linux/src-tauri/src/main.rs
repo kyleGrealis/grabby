@@ -44,6 +44,8 @@ struct GrabbyPrefs {
     record_audio: bool,
     #[serde(default)]
     audio_source: Option<String>,
+    #[serde(default)]
+    save_dir: Option<String>,
     #[serde(default = "default_theme")]
     theme: String,
     #[serde(default = "default_format")]
@@ -70,6 +72,7 @@ impl Default for GrabbyPrefs {
             include_cursor: true,
             record_audio: true,
             audio_source: None,
+            save_dir: None,
             theme: default_theme(),
             recording_format: default_format(),
             dismissed_recents: Vec::new(),
@@ -119,6 +122,21 @@ fn save_prefs(prefs: &GrabbyPrefs) {
 }
 
 fn save_dir() -> PathBuf {
+    let prefs = load_prefs();
+    if let Some(custom) = prefs.save_dir {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
+                dirs::home_dir()
+                    .map(|h| h.join(rest))
+                    .unwrap_or_else(|| PathBuf::from(trimmed))
+            } else {
+                PathBuf::from(trimmed)
+            };
+            let _ = fs::create_dir_all(&expanded);
+            return expanded;
+        }
+    }
     let base = dirs::picture_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Pictures")))
         .unwrap_or_else(|| PathBuf::from("."));
@@ -465,6 +483,38 @@ fn capture_delayed(window: Window, seconds: u64) -> Result<Option<String>, Strin
 #[tauri::command]
 fn open_captures_folder() -> Result<(), String> {
     open_path_external(save_dir().to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn choose_save_folder() -> Result<Option<String>, String> {
+    let current = save_dir().to_string_lossy().to_string();
+    let out = Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--directory",
+            "--title=Choose Grabby Save Folder",
+            &format!("--filename={}/", current),
+        ])
+        .output()
+        .or_else(|_| {
+            Command::new("kdialog")
+                .args(["--getexistingdirectory", &current])
+                .output()
+        })
+        .map_err(|e| format!("Folder picker unavailable (install zenity): {}", e))?;
+
+    if !out.status.success() {
+        return Ok(None);
+    }
+    let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if chosen.is_empty() {
+        return Ok(None);
+    }
+    let mut prefs = load_prefs();
+    prefs.save_dir = Some(chosen.clone());
+    save_prefs(&prefs);
+    let _ = fs::create_dir_all(&chosen);
+    Ok(Some(chosen))
 }
 
 #[tauri::command]
@@ -987,6 +1037,7 @@ fn main() {
             capture_region,
             capture_delayed,
             open_captures_folder,
+            choose_save_folder,
             start_recording,
             stop_recording,
             export_gif_from_mp4,

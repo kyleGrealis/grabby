@@ -134,13 +134,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recentRoot.submenu = recentMenu
         menu.addItem(recentRoot)
 
+        let saveName = CaptureService.shared.saveDirectory.lastPathComponent
         let openFolder = NSMenuItem(
-            title: "Open ~/Pictures/Grabby",
+            title: "Open Save Folder (\(saveName))",
             action: #selector(openCapturesFolder),
             keyEquivalent: ""
         )
         openFolder.target = self
         menu.addItem(openFolder)
+
+        let chooseFolder = NSMenuItem(
+            title: "Choose Save Folder...",
+            action: #selector(chooseSaveFolder),
+            keyEquivalent: ""
+        )
+        chooseFolder.target = self
+        menu.addItem(chooseFolder)
 
         menu.addItem(.separator())
 
@@ -285,6 +294,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openCapturesFolder() {
         NSWorkspace.shared.open(CaptureService.shared.saveDirectory)
+    }
+
+    @objc private func chooseSaveFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Grabby Save Folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = CaptureService.shared.saveDirectory
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            AppPreferences.shared.customSaveDirectory = url.path
+            NotificationCenter.default.post(name: .grabbyRecentsDidChange, object: nil)
+        }
     }
 
     @objc private func toggleIncludeCursor() {

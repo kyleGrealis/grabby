@@ -33,6 +33,12 @@ final class CaptureService {
     private var activeOverlay: CaptureOverlayController?
 
     var saveDirectory: URL {
+        if let custom = AppPreferences.shared.customSaveDirectory, !custom.isEmpty {
+            let expanded = (custom as NSString).expandingTildeInPath
+            let dir = URL(fileURLWithPath: expanded, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        }
         let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Pictures")
         let dir = pictures.appendingPathComponent("Grabby", isDirectory: true)

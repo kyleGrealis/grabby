@@ -120,8 +120,15 @@ enum ImageRenderer {
                 drawArrow(ctx: ctx, start: start, end: end, color: item.color, strokeWidth: item.strokeWidth)
             case let .step(center, number):
                 drawStepBadge(ctx: ctx, center: center, number: number, color: item.color, scale: max(1.0, imgW / 1400.0))
-            case let .text(origin, text, fontSize):
-                drawTextCallout(ctx: ctx, origin: origin, text: text, fontSize: fontSize, color: item.color)
+            case let .text(origin, text, fontSize, maxWidth):
+                drawTextCallout(
+                    ctx: ctx,
+                    origin: origin,
+                    text: text,
+                    fontSize: fontSize,
+                    maxWidth: maxWidth,
+                    color: item.color
+                )
             case .blur, .spotlight:
                 break
             }
@@ -262,22 +269,39 @@ enum ImageRenderer {
         ctx.restoreGState()
     }
 
-    private static func drawTextCallout(ctx: CGContext, origin: CGPoint, text: String, fontSize: CGFloat, color: AnnotationColor) {
+    private static func drawTextCallout(
+        ctx: CGContext,
+        origin: CGPoint,
+        text: String,
+        fontSize: CGFloat,
+        maxWidth: CGFloat?,
+        color: AnnotationColor
+    ) {
         let display = text.isEmpty ? "Note" : text
         let textColor: NSColor = (color.id == "white" || color.id == "yellow") ? .black : .white
         let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
-        let attr = NSAttributedString(
-            string: display,
-            attributes: [.font: font, .foregroundColor: textColor]
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: textColor,
+            .paragraphStyle: para
+        ]
+        let wrapW = maxWidth ?? max(260, fontSize * 18)
+        let measured = (display as NSString).boundingRect(
+            with: CGSize(width: wrapW, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs
         )
-        let textSize = attr.size()
         let padX: CGFloat = 14
         let padY: CGFloat = 8
+        let textW = ceil(measured.width)
+        let textH = ceil(measured.height)
         let bgRect = CGRect(
             x: origin.x,
             y: origin.y,
-            width: textSize.width + padX * 2,
-            height: textSize.height + padY * 2
+            width: max(80, textW + padX * 2),
+            height: max(fontSize + 16, textH + padY * 2)
         )
 
         ctx.saveGState()
@@ -290,7 +314,12 @@ enum ImageRenderer {
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        attr.draw(at: CGPoint(x: origin.x + padX, y: origin.y + padY))
+        let textRect = CGRect(x: origin.x + padX, y: origin.y + padY, width: textW + 2, height: textH + 2)
+        (display as NSString).draw(
+            with: textRect,
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs
+        )
         NSGraphicsContext.restoreGraphicsState()
         ctx.restoreGState()
     }

@@ -113,6 +113,10 @@ open /Applications/Grabby.app
 | `Ctrl+S` / `Cmd+S` | Save to `~/Pictures/Grabby/` (keep editing) |
 | `Enter` | Save, copy, and close editor |
 
+## Planned Features
+
+- **Video screen markups:** Live drawing overlays during screen recording and timestamped post-production annotation compositing (paired with the `talk-cleanup` skill).
+
 ## License
 
 GNU General Public License v3.0. See [LICENSE](LICENSE).

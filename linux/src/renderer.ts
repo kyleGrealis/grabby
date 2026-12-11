@@ -98,7 +98,16 @@ export function renderAnnotatedCanvas(
     } else if (item.kind === "step") {
       drawStepBadge(ctx, item.x1, item.y1, item.number ?? 1, item.color.hex, item.color.id, Math.max(1, imgW / 1400));
     } else if (item.kind === "text") {
-      drawTextCallout(ctx, item.x1, item.y1, item.text || "Note", item.fontSize ?? 24, item.color.hex, item.color.id);
+      drawTextCallout(
+        ctx,
+        item.x1,
+        item.y1,
+        item.text || "Note",
+        item.fontSize ?? 24,
+        item.maxWidth,
+        item.color.hex,
+        item.color.id
+      );
     }
   }
 
@@ -254,16 +263,38 @@ function drawTextCallout(
   oy: number,
   text: string,
   fontSize: number,
+  maxWidth: number | undefined,
   color: string,
   colorId: string
 ): void {
   ctx.save();
   ctx.font = `600 ${Math.round(fontSize)}px system-ui, sans-serif`;
-  const metrics = ctx.measureText(text);
+  const wrapW = maxWidth ?? Math.max(260, fontSize * 18);
+  const lines: string[] = [];
+  for (const para of text.split("\n")) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      lines.push("");
+      continue;
+    }
+    let cur = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${cur} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= wrapW) {
+        cur = candidate;
+      } else {
+        lines.push(cur);
+        cur = words[i];
+      }
+    }
+    lines.push(cur);
+  }
   const padX = 14;
   const padY = 8;
-  const w = metrics.width + padX * 2;
-  const h = fontSize + padY * 2;
+  const lineH = Math.round(fontSize * 1.28);
+  const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 56);
+  const w = Math.max(84, Math.ceil(maxLineW) + padX * 2);
+  const h = Math.max(fontSize + padY * 2, lines.length * lineH + padY * 2);
 
   ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
   ctx.shadowBlur = 8;
@@ -275,6 +306,8 @@ function drawTextCallout(
   ctx.shadowColor = "transparent";
   ctx.fillStyle = colorId === "white" || colorId === "yellow" ? "#111" : "#fff";
   ctx.textBaseline = "top";
-  ctx.fillText(text, ox + padX, oy + padY);
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, ox + padX, oy + padY + idx * lineH);
+  });
   ctx.restore();
 }

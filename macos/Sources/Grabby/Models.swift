@@ -57,7 +57,7 @@ enum AnnotationKind: Equatable {
     case arrow(start: CGPoint, end: CGPoint)
     case rectangle(rect: CGRect)
     case step(center: CGPoint, number: Int)
-    case text(origin: CGPoint, text: String, fontSize: CGFloat)
+    case text(origin: CGPoint, text: String, fontSize: CGFloat, maxWidth: CGFloat? = nil)
     case blur(rect: CGRect, pixelScale: CGFloat)
     case spotlight(rect: CGRect)
 }
@@ -100,6 +100,7 @@ enum DragHandle: Equatable {
     case topRight
     case bottomLeft
     case bottomRight
+    case textWidth
 }
 
 struct AnnotationItem: Identifiable, Equatable {
@@ -112,7 +113,7 @@ struct AnnotationItem: Identifiable, Equatable {
         id: UUID = UUID(),
         kind: AnnotationKind,
         color: AnnotationColor,
-        strokeWidth: CGFloat = 4.0
+        strokeWidth: CGFloat = 7.5
     ) {
         self.id = id
         self.kind = kind
@@ -134,9 +135,17 @@ struct AnnotationItem: Identifiable, Equatable {
         case let .step(center, _):
             let r: CGFloat = 22
             return CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
-        case let .text(origin, text, fontSize):
-            let width = max(80, CGFloat(text.count) * fontSize * 0.62 + 28)
-            let height = fontSize + 20
+        case let .text(origin, text, fontSize, maxWidth):
+            let display = text.isEmpty ? "Note" : text
+            let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+            let wrapW = maxWidth ?? max(260, fontSize * 18)
+            let rect = (display as NSString).boundingRect(
+                with: CGSize(width: wrapW, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font]
+            )
+            let width = max(80, ceil(rect.width) + 28)
+            let height = max(fontSize + 16, ceil(rect.height) + 16)
             return CGRect(x: origin.x, y: origin.y, width: width, height: height)
         }
     }
@@ -153,8 +162,11 @@ struct AnnotationItem: Identifiable, Equatable {
                 (.bottomLeft, CGPoint(x: r.minX, y: r.maxY)),
                 (.bottomRight, CGPoint(x: r.maxX, y: r.maxY))
             ]
-        case .step, .text:
+        case .step:
             return []
+        case .text:
+            let r = boundingRect
+            return [(.textWidth, CGPoint(x: r.maxX, y: r.midY))]
         }
     }
 
@@ -196,6 +208,9 @@ struct AnnotationItem: Identifiable, Equatable {
             copy.kind = .blur(rect: Self.resizing(rect: rect.standardized, handle: handle, to: point), pixelScale: scale)
         case (let .spotlight(rect), _):
             copy.kind = .spotlight(rect: Self.resizing(rect: rect.standardized, handle: handle, to: point))
+        case (let .text(origin, text, fontSize, _), .textWidth):
+            let newW = max(100, point.x - origin.x - 28)
+            copy.kind = .text(origin: origin, text: text, fontSize: fontSize, maxWidth: newW)
         default:
             break
         }
@@ -242,11 +257,12 @@ struct AnnotationItem: Identifiable, Equatable {
                 center: CGPoint(x: center.x + delta.width, y: center.y + delta.height),
                 number: number
             )
-        case let .text(origin, text, fontSize):
+        case let .text(origin, text, fontSize, maxWidth):
             copy.kind = .text(
                 origin: CGPoint(x: origin.x + delta.width, y: origin.y + delta.height),
                 text: text,
-                fontSize: fontSize
+                fontSize: fontSize,
+                maxWidth: maxWidth
             )
         case let .blur(rect, scale):
             copy.kind = .blur(rect: rect.offsetBy(dx: delta.width, dy: delta.height), pixelScale: scale)
@@ -310,7 +326,7 @@ final class EditorViewModel: ObservableObject {
 
     @Published var selectedTool: AnnotationTool = .arrow
     @Published var selectedColor: AnnotationColor = AnnotationColor.presets[0]
-    @Published var strokeWidth: CGFloat = 4.5
+    @Published var strokeWidth: CGFloat = 7.5
     @Published var blurStrength: CGFloat = 26.0
     @Published var annotations: [AnnotationItem] = []
     @Published var selectedAnnotationID: UUID?
@@ -408,9 +424,14 @@ final class EditorViewModel: ObservableObject {
 
     func updateAnnotationText(id: UUID, newText: String) {
         guard let idx = annotations.firstIndex(where: { $0.id == id }) else { return }
-        if case let .text(origin, _, fontSize) = annotations[idx].kind {
+        if case let .text(origin, _, fontSize, maxWidth) = annotations[idx].kind {
             pushUndoState()
-            annotations[idx].kind = .text(origin: origin, text: newText, fontSize: fontSize)
+            annotations[idx].kind = .text(
+                origin: origin,
+                text: newText,
+                fontSize: fontSize,
+                maxWidth: maxWidth
+            )
         }
     }
 

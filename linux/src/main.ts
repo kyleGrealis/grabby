@@ -98,7 +98,7 @@ let sourceImage: HTMLImageElement | null = null;
 let lastSavedPath: string | null = null;
 let selectedTool: ToolName = "arrow";
 let selectedColor: ColorSwatch = COLOR_PRESETS[0];
-let strokeWidth = 4.5;
+let strokeWidth = 7.5;
 let blurStrength = 24;
 let annotations: Annotation[] = [];
 let selectedId: string | null = null;
@@ -1150,6 +1150,15 @@ document.getElementById("menu-record-area")!.addEventListener("click", () => {
 document.getElementById("menu-open-folder")!.addEventListener("click", async () => {
   closeAppMenu();
   await invoke("open_captures_folder");
+});
+
+document.getElementById("menu-choose-folder")!.addEventListener("click", async () => {
+  closeAppMenu();
+  const chosen = await invoke<string | null>("choose_save_folder").catch(() => null);
+  if (chosen) {
+    updateStatus(`Save folder: ${chosen}`, true);
+    await reloadRecentTray();
+  }
 });
 
 menuToggleCursor.addEventListener("click", async () => {

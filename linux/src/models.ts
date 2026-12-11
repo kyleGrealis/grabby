@@ -8,7 +8,7 @@ export type ToolName =
   | "spotlight"
   | "crop";
 
-export type DragHandle = "arrowStart" | "arrowEnd" | "tl" | "tr" | "bl" | "br";
+export type DragHandle = "arrowStart" | "arrowEnd" | "tl" | "tr" | "bl" | "br" | "textWidth";
 
 export interface Rect {
   x: number;
@@ -140,6 +140,7 @@ export interface Annotation {
   number?: number;
   text?: string;
   fontSize?: number;
+  maxWidth?: number;
   pixelScale?: number;
 }
 
@@ -163,6 +164,39 @@ export function annotationRect(a: Annotation): Rect {
   return normalizeRect(a.x1, a.y1, a.x2, a.y2);
 }
 
+/** Estimate wrapped lines for text callouts without requiring a DOM canvas. */
+export function wrapCalloutLines(text: string, fontSize: number, maxWidth?: number): { lines: string[]; boxW: number; boxH: number } {
+  const wrapW = maxWidth ?? Math.max(260, fontSize * 18);
+  const charW = fontSize * 0.56;
+  const maxChars = Math.max(8, Math.floor(wrapW / charW));
+  const lines: string[] = [];
+  for (const para of (text || "Note").split("\n")) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      lines.push("");
+      continue;
+    }
+    let cur = words[0];
+    for (let i = 1; i < words.length; i++) {
+      if (cur.length + 1 + words[i].length <= maxChars) {
+        cur += " " + words[i];
+      } else {
+        lines.push(cur);
+        cur = words[i];
+      }
+    }
+    lines.push(cur);
+  }
+  const longest = Math.max(...lines.map((l) => l.length), 1);
+  const textW = Math.min(wrapW, Math.max(56, longest * charW));
+  const lineH = Math.round(fontSize * 1.28);
+  return {
+    lines,
+    boxW: Math.max(84, Math.ceil(textW) + 28),
+    boxH: Math.max(fontSize + 16, lines.length * lineH + 16),
+  };
+}
+
 export function annotationBounds(a: Annotation): Rect {
   if (a.kind === "arrow") {
     const r = annotationRect(a);
@@ -176,13 +210,8 @@ export function annotationBounds(a: Annotation): Rect {
     return { x: a.x1 - r, y: a.y1 - r, w: r * 2, h: r * 2 };
   }
   const fs = a.fontSize ?? 24;
-  const label = a.text || "Note";
-  return {
-    x: a.x1,
-    y: a.y1,
-    w: Math.max(84, label.length * fs * 0.62 + 28),
-    h: fs + 20,
-  };
+  const { boxW, boxH } = wrapCalloutLines(a.text || "Note", fs, a.maxWidth);
+  return { x: a.x1, y: a.y1, w: boxW, h: boxH };
 }
 
 export function annotationHandles(a: Annotation): Array<{ handle: DragHandle; pt: Point }> {
@@ -200,6 +229,10 @@ export function annotationHandles(a: Annotation): Array<{ handle: DragHandle; pt
       { handle: "bl", pt: { x: r.x, y: r.y + r.h } },
       { handle: "br", pt: { x: r.x + r.w, y: r.y + r.h } },
     ];
+  }
+  if (a.kind === "text") {
+    const b = annotationBounds(a);
+    return [{ handle: "textWidth", pt: { x: b.x + b.w, y: b.y + b.h / 2 } }];
   }
   return [];
 }
@@ -247,6 +280,9 @@ export function translateAnnotation(a: Annotation, dx: number, dy: number): Anno
 export function updateAnnotationHandle(a: Annotation, handle: DragHandle, p: Point): Annotation {
   if (a.kind === "arrow") {
     return handle === "arrowStart" ? { ...a, x1: p.x, y1: p.y } : { ...a, x2: p.x, y2: p.y };
+  }
+  if (a.kind === "text" && handle === "textWidth") {
+    return { ...a, maxWidth: Math.max(100, p.x - a.x1 - 28) };
   }
   const r = annotationRect(a);
   const x2 = r.x + r.w;

@@ -264,7 +264,7 @@ struct EditorCanvasView: View {
                             viewModel.addAnnotation(item)
                         case .text:
                             if let hit = hitTestAnnotation(at: endPt, tolerance: 14.0 * max(scaleX, scaleY)),
-                               case let .text(_, existing, _) = hit.kind {
+                               case let .text(_, existing, _, _) = hit.kind {
                                 interaction.editingTextID = hit.id
                                 interaction.textInputValue = existing
                                 interaction.pendingTextOrigin = nil

@@ -260,8 +260,8 @@ struct EditorWindowView: View {
     }
 
     private var strokeWidthLabel: String {
-        if viewModel.strokeWidth <= 3.0 { return "Thin" }
-        if viewModel.strokeWidth >= 6.0 { return "Bold" }
+        if viewModel.strokeWidth <= 5.5 { return "Thin" }
+        if viewModel.strokeWidth >= 9.5 { return "Bold" }
         return "Med"
     }
 
@@ -357,9 +357,9 @@ struct EditorWindowView: View {
                 .floatingTip("blur-strength", "Blur strength", model: hoverTip)
             } else {
                 Menu {
-                    Button("Thin") { viewModel.strokeWidth = 2.5 }
-                    Button("Med") { viewModel.strokeWidth = 4.5 }
-                    Button("Bold") { viewModel.strokeWidth = 7.5 }
+                    Button("Thin") { viewModel.strokeWidth = 4.5 }
+                    Button("Med") { viewModel.strokeWidth = 7.5 }
+                    Button("Bold") { viewModel.strokeWidth = 11.0 }
                 } label: {
                     Text(strokeWidthLabel)
                         .font(.system(size: 12, weight: .medium))

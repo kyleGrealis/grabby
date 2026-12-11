@@ -44,6 +44,7 @@ final class AppPreferences: ObservableObject {
     private let includeCursorKey = "grabby.includeCursor"
     private let recordAudioKey = "grabby.recordAudio"
     private let microphoneIDKey = "grabby.microphoneID"
+    private let saveDirectoryKey = "grabby.saveDirectory"
     private let recordingFormatKey = "grabby.recordingFormat"
     private let dismissedRecentsKey = "grabby.dismissedRecents"
 
@@ -73,6 +74,17 @@ final class AppPreferences: ObservableObject {
                 UserDefaults.standard.set(microphoneID, forKey: microphoneIDKey)
             } else {
                 UserDefaults.standard.removeObject(forKey: microphoneIDKey)
+            }
+        }
+    }
+
+    /// Custom save directory path, or nil for default ~/Pictures/Grabby.
+    @Published var customSaveDirectory: String? {
+        didSet {
+            if let customSaveDirectory, !customSaveDirectory.isEmpty {
+                UserDefaults.standard.set(customSaveDirectory, forKey: saveDirectoryKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: saveDirectoryKey)
             }
         }
     }
@@ -108,6 +120,9 @@ final class AppPreferences: ObservableObject {
 
         let savedMic = UserDefaults.standard.string(forKey: microphoneIDKey)
         self.microphoneID = (savedMic?.isEmpty == false) ? savedMic : nil
+
+        let savedDir = UserDefaults.standard.string(forKey: saveDirectoryKey)
+        self.customSaveDirectory = (savedDir?.isEmpty == false) ? savedDir : nil
 
         let savedFormat = UserDefaults.standard.string(forKey: recordingFormatKey)
             .flatMap(RecordingFormat.init(rawValue:)) ?? .mp4
