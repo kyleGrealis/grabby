@@ -30,10 +30,20 @@ struct RecentCapture {
     data_url: Option<String>,
 }
 
+#[derive(Serialize)]
+struct AudioSource {
+    name: String,
+    label: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct GrabbyPrefs {
     #[serde(default = "default_true")]
     include_cursor: bool,
+    #[serde(default = "default_true")]
+    record_audio: bool,
+    #[serde(default)]
+    audio_source: Option<String>,
     #[serde(default = "default_theme")]
     theme: String,
     #[serde(default = "default_format")]
@@ -58,6 +68,8 @@ impl Default for GrabbyPrefs {
     fn default() -> Self {
         Self {
             include_cursor: true,
+            record_audio: true,
+            audio_source: None,
             theme: default_theme(),
             recording_format: default_format(),
             dismissed_recents: Vec::new(),
@@ -309,6 +321,88 @@ fn set_include_cursor(enabled: bool) {
 }
 
 #[tauri::command]
+fn set_record_audio(enabled: bool) {
+    let mut prefs = load_prefs();
+    prefs.record_audio = enabled;
+    save_prefs(&prefs);
+}
+
+#[tauri::command]
+fn set_audio_source(source: Option<String>) {
+    let mut prefs = load_prefs();
+    prefs.audio_source = source.filter(|s| !s.trim().is_empty());
+    save_prefs(&prefs);
+}
+
+/// Enumerate PipeWire/PulseAudio microphone sources (skipping output monitors).
+fn list_audio_sources_impl() -> Vec<AudioSource> {
+    let out = match Command::new("pactl").args(["list", "sources"]).output() {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
+        _ => return Vec::new(),
+    };
+
+    let mut sources = Vec::new();
+    let mut cur_name: Option<String> = None;
+    let mut cur_desc: Option<String> = None;
+
+    let flush = |sources: &mut Vec<AudioSource>,
+                 name: &mut Option<String>,
+                 desc: &mut Option<String>| {
+        if let Some(n) = name.take() {
+            let d = desc.take();
+            if !n.ends_with(".monitor") {
+                let label = d.unwrap_or_else(|| n.clone());
+                sources.push(AudioSource { name: n, label });
+            }
+        } else {
+            *desc = None;
+        }
+    };
+
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Source #") {
+            flush(&mut sources, &mut cur_name, &mut cur_desc);
+        } else if let Some(rest) = trimmed.strip_prefix("Name: ") {
+            cur_name = Some(rest.trim().to_string());
+        } else if let Some(rest) = trimmed.strip_prefix("Description: ") {
+            cur_desc = Some(rest.trim().to_string());
+        }
+    }
+    flush(&mut sources, &mut cur_name, &mut cur_desc);
+    sources
+}
+
+#[tauri::command]
+fn list_audio_sources() -> Vec<AudioSource> {
+    list_audio_sources_impl()
+}
+
+/// Resolve wf-recorder audio args from saved prefs, avoiding monitor sinks.
+fn resolve_wf_recorder_audio_args(prefs: &GrabbyPrefs) -> Vec<String> {
+    if !prefs.record_audio {
+        return Vec::new();
+    }
+    if let Some(ref src) = prefs.audio_source {
+        if !src.trim().is_empty() {
+            return vec![format!("--audio={}", src.trim())];
+        }
+    }
+    if let Ok(out) = Command::new("pactl").args(["get-default-source"]).output() {
+        if out.status.success() {
+            let def = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !def.is_empty() && !def.ends_with(".monitor") {
+                return vec![format!("--audio={}", def)];
+            }
+        }
+    }
+    if let Some(first) = list_audio_sources_impl().into_iter().next() {
+        return vec![format!("--audio={}", first.name)];
+    }
+    vec!["--audio".to_string()]
+}
+
+#[tauri::command]
 fn set_theme(theme: String) {
     let mut prefs = load_prefs();
     prefs.theme = if theme == "light" { "light" } else { "dark" }.to_string();
@@ -355,6 +449,25 @@ fn capture_region(window: Window, fullscreen: bool) -> Result<Option<String>, St
 }
 
 #[tauri::command]
+fn capture_delayed(window: Window, seconds: u64) -> Result<Option<String>, String> {
+    let prefs = load_prefs();
+    let _ = window.hide();
+    std::thread::sleep(std::time::Duration::from_secs(seconds.clamp(1, 10)));
+    let res = run_wayland_capture(true, prefs.include_cursor);
+    let _ = window.show();
+    let _ = window.set_focus();
+    match res? {
+        Some(bytes) => Ok(Some(bytes_to_data_url(&bytes, "image/png"))),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+fn open_captures_folder() -> Result<(), String> {
+    open_path_external(save_dir().to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn start_recording(window: Window, state: State<'_, AppState>) -> Result<bool, String> {
     {
         let guard = state.recording.lock().map_err(|e| e.to_string())?;
@@ -379,8 +492,15 @@ fn start_recording(window: Window, state: State<'_, AppState>) -> Result<bool, S
     ));
     let _ = fs::remove_file(&temp_mp4);
 
+    let prefs = load_prefs();
+    let mut wf_args = resolve_wf_recorder_audio_args(&prefs);
+    wf_args.push("-g".to_string());
+    wf_args.push(geom);
+    wf_args.push("-f".to_string());
+    wf_args.push(temp_mp4.to_string_lossy().to_string());
+
     let child = Command::new("wf-recorder")
-        .args(["--audio", "-g", &geom, "-f", &temp_mp4.to_string_lossy()])
+        .args(&wf_args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -570,8 +690,15 @@ fn handle_cli_record_toggle(stop_only: bool, discard: bool) -> Result<Option<Pat
         .map(Stdio::from)
         .unwrap_or_else(|_| Stdio::null());
 
+    let prefs = load_prefs();
+    let mut wf_args = resolve_wf_recorder_audio_args(&prefs);
+    wf_args.push("-g".to_string());
+    wf_args.push(geom);
+    wf_args.push("-f".to_string());
+    wf_args.push(temp_mp4.to_string_lossy().to_string());
+
     let mut child = Command::new("wf-recorder")
-        .args(["--audio", "-g", &geom, "-f", &temp_mp4.to_string_lossy()])
+        .args(&wf_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr_stdio)
@@ -592,7 +719,6 @@ fn handle_cli_record_toggle(stop_only: bool, discard: bool) -> Result<Option<Pat
         return Err(msg);
     }
 
-    let prefs = load_prefs();
     let rec_state = CliRecordingState {
         pid: child.id(),
         temp_mp4: temp_mp4.to_string_lossy().to_string(),
@@ -851,11 +977,16 @@ fn main() {
             get_initial_image,
             get_prefs,
             set_include_cursor,
+            set_record_audio,
+            set_audio_source,
+            list_audio_sources,
             set_theme,
             set_recording_format,
             dismiss_recents,
             restore_recents,
             capture_region,
+            capture_delayed,
+            open_captures_folder,
             start_recording,
             stop_recording,
             export_gif_from_mp4,

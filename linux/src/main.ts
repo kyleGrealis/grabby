@@ -8,7 +8,7 @@ import {
   DragHandle,
   EditorSnapshot,
   FRAME_GRADIENTS,
-  FrameBackdrop,
+  FramePreset,
   FrameStyle,
   Point,
   Rect,
@@ -19,6 +19,7 @@ import {
   hitTestBody,
   hitTestHandle,
   normalizeRect,
+  resolveFrameGradient,
   translateAnnotation,
   updateAnnotationHandle,
 } from "./models.ts";
@@ -38,8 +39,15 @@ interface RecentCapture {
   data_url: string | null;
 }
 
+interface AudioSource {
+  name: string;
+  label: string;
+}
+
 interface GrabbyPrefs {
   include_cursor: boolean;
+  record_audio: boolean;
+  audio_source: string | null;
   theme: "dark" | "light";
   recording_format: "mp4" | "gif";
   dismissed_recents: string[];
@@ -52,7 +60,8 @@ const swatchGroup = document.getElementById("swatch-group")!;
 const strokeSelect = document.getElementById("stroke-select") as HTMLSelectElement;
 const blurSelect = document.getElementById("blur-select") as HTMLSelectElement;
 const frameBtn = document.getElementById("btn-frame") as HTMLButtonElement;
-const bgSelect = document.getElementById("bg-select") as HTMLSelectElement;
+const bgSwatches = document.getElementById("bg-swatches")!;
+const bgCustomColor = document.getElementById("bg-custom-color") as HTMLInputElement;
 const scaleSelect = document.getElementById("scale-select") as HTMLSelectElement;
 const resetCropBtn = document.getElementById("btn-reset-crop") as HTMLButtonElement;
 const undoBtn = document.getElementById("btn-undo") as HTMLButtonElement;
@@ -61,6 +70,12 @@ const trayBtn = document.getElementById("btn-tray") as HTMLButtonElement;
 const cursorBtn = document.getElementById("btn-cursor") as HTMLButtonElement;
 const themeBtn = document.getElementById("btn-theme") as HTMLButtonElement;
 const recordBtn = document.getElementById("btn-record") as HTMLButtonElement;
+const appMenuBtn = document.getElementById("btn-app-menu") as HTMLButtonElement;
+const appMenuEl = document.getElementById("app-menu") as HTMLElement;
+const menuMicList = document.getElementById("menu-mic-list") as HTMLElement;
+const menuToggleCursor = document.getElementById("menu-toggle-cursor") as HTMLButtonElement;
+const menuToggleAudio = document.getElementById("menu-toggle-audio") as HTMLButtonElement;
+const menuToggleTheme = document.getElementById("menu-toggle-theme") as HTMLButtonElement;
 const recBar = document.getElementById("recording-bar")!;
 const recTimerEl = document.getElementById("rec-timer")!;
 const recFmtMp4Btn = document.getElementById("rec-fmt-mp4") as HTMLButtonElement;
@@ -100,6 +115,8 @@ let trayVisible = true;
 let statusMessage = "Saves to ~/Pictures/Grabby/";
 let prefs: GrabbyPrefs = {
   include_cursor: true,
+  record_audio: true,
+  audio_source: null,
   theme: "dark",
   recording_format: "mp4",
   dismissed_recents: [],
@@ -176,8 +193,13 @@ function syncToolbar(): void {
     btn.classList.toggle("active", btn.dataset.color === selectedColor.id);
   }
   frameBtn.classList.toggle("active", frame.enabled);
-  bgSelect.classList.toggle("hidden", !frame.enabled);
-  bgSelect.value = frame.background;
+  bgSwatches.classList.toggle("hidden", !frame.enabled);
+  for (const el of bgSwatches.querySelectorAll<HTMLElement>(".frame-swatch")) {
+    el.classList.toggle("active", el.dataset.bg === frame.background);
+  }
+  if (frame.customColor) {
+    bgCustomColor.value = frame.customColor;
+  }
   const selObj = annotations.find((a) => a.id === selectedId);
   const showBlur = selectedTool === "blur" || selObj?.kind === "blur";
   blurSelect.classList.toggle("hidden", !showBlur);
@@ -351,7 +373,7 @@ function draw(): void {
 
   if (frame.enabled) {
     const fpad = Math.max(18, Math.round(frame.padding * scale));
-    const [c1, c2] = FRAME_GRADIENTS[frame.background];
+    const [c1, c2] = resolveFrameGradient(frame);
     const grad = ctx.createLinearGradient(
       fitted.x - fpad,
       fitted.y - fpad,
@@ -878,9 +900,25 @@ frameBtn.addEventListener("click", () => {
   syncToolbar();
   draw();
 });
-bgSelect.addEventListener("change", () => {
+for (const btn of bgSwatches.querySelectorAll<HTMLButtonElement>("button.frame-swatch")) {
+  const preset = btn.dataset.bg as FramePreset;
+  const [c1, c2] = FRAME_GRADIENTS[preset];
+  btn.style.background = `linear-gradient(135deg, ${c1}, ${c2})`;
+  btn.addEventListener("click", () => {
+    pushUndo();
+    frame = { ...frame, background: preset };
+    syncToolbar();
+    draw();
+  });
+}
+bgCustomColor.addEventListener("input", () => {
+  frame = { ...frame, background: "custom", customColor: bgCustomColor.value };
+  syncToolbar();
+  draw();
+});
+bgCustomColor.addEventListener("change", () => {
   pushUndo();
-  frame = { ...frame, background: bgSelect.value as FrameBackdrop };
+  frame = { ...frame, background: "custom", customColor: bgCustomColor.value };
   syncToolbar();
   draw();
 });
@@ -1015,9 +1053,129 @@ void listen<InitialPayload>("load-external-payload", async (event) => {
   }
 });
 
+function syncMenuState(): void {
+  menuToggleCursor.setAttribute("aria-checked", String(prefs.include_cursor));
+  menuToggleAudio.setAttribute("aria-checked", String(prefs.record_audio));
+  menuToggleTheme.textContent = `Appearance: ${prefs.theme === "dark" ? "Dark" : "Light"}`;
+}
+
+async function populateMicMenu(): Promise<void> {
+  const sources = await invoke<AudioSource[]>("list_audio_sources").catch(() => []);
+  menuMicList.innerHTML = "";
+  const activeSource =
+    prefs.audio_source && sources.some((s) => s.name === prefs.audio_source)
+      ? prefs.audio_source
+      : null;
+
+  const entries: Array<{ value: string | null; label: string }> = [
+    { value: null, label: "System Default" },
+    ...sources.map((s) => ({ value: s.name, label: s.label })),
+  ];
+
+  for (const entry of entries) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "menu-item menu-check";
+    btn.setAttribute("role", "menuitemradio");
+    const isChecked = activeSource === entry.value;
+    btn.setAttribute("aria-checked", String(isChecked));
+    btn.innerHTML = `<span class="menu-tick">✓</span>`;
+    btn.append(document.createTextNode(entry.label));
+    btn.addEventListener("click", async () => {
+      prefs.record_audio = true;
+      prefs.audio_source = entry.value;
+      await invoke("set_record_audio", { enabled: true });
+      await invoke("set_audio_source", { source: entry.value });
+      syncMenuState();
+      await populateMicMenu();
+    });
+    menuMicList.appendChild(btn);
+  }
+}
+
+function positionAppMenu(): void {
+  const rect = appMenuBtn.getBoundingClientRect();
+  const menuW = Math.max(240, appMenuEl.offsetWidth || 240);
+  const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8));
+  appMenuEl.style.left = `${left}px`;
+  appMenuEl.style.top = `${rect.bottom + 6}px`;
+}
+
+function closeAppMenu(): void {
+  if (appMenuEl.matches(":popover-open")) {
+    appMenuEl.hidePopover();
+  }
+}
+
+appMenuBtn.addEventListener("click", async () => {
+  if (appMenuEl.matches(":popover-open")) {
+    appMenuEl.hidePopover();
+    return;
+  }
+  syncMenuState();
+  await populateMicMenu();
+  appMenuEl.showPopover();
+  positionAppMenu();
+});
+
+appMenuEl.addEventListener("toggle", () => {
+  const open = appMenuEl.matches(":popover-open");
+  appMenuBtn.setAttribute("aria-expanded", String(open));
+  appMenuBtn.classList.toggle("active", open);
+});
+
+document.getElementById("menu-capture-area")!.addEventListener("click", async () => {
+  closeAppMenu();
+  const dataUrl = await invoke<string | null>("capture_region", { fullscreen: false });
+  if (dataUrl) await loadFromDataUrl(dataUrl, null);
+});
+
+document.getElementById("menu-capture-full")!.addEventListener("click", async () => {
+  closeAppMenu();
+  const dataUrl = await invoke<string | null>("capture_region", { fullscreen: true });
+  if (dataUrl) await loadFromDataUrl(dataUrl, null);
+});
+
+document.getElementById("menu-capture-delay")!.addEventListener("click", async () => {
+  closeAppMenu();
+  const dataUrl = await invoke<string | null>("capture_delayed", { seconds: 3 });
+  if (dataUrl) await loadFromDataUrl(dataUrl, null);
+});
+
+document.getElementById("menu-record-area")!.addEventListener("click", () => {
+  closeAppMenu();
+  void beginRecording();
+});
+
+document.getElementById("menu-open-folder")!.addEventListener("click", async () => {
+  closeAppMenu();
+  await invoke("open_captures_folder");
+});
+
+menuToggleCursor.addEventListener("click", async () => {
+  prefs.include_cursor = !prefs.include_cursor;
+  await invoke("set_include_cursor", { enabled: prefs.include_cursor });
+  syncToolbar();
+  syncMenuState();
+});
+
+menuToggleAudio.addEventListener("click", async () => {
+  prefs.record_audio = !prefs.record_audio;
+  await invoke("set_record_audio", { enabled: prefs.record_audio });
+  syncMenuState();
+});
+
+menuToggleTheme.addEventListener("click", async () => {
+  prefs.theme = prefs.theme === "dark" ? "light" : "dark";
+  await invoke("set_theme", { theme: prefs.theme });
+  applyTheme(prefs.theme);
+  syncMenuState();
+});
+
 // Boot
 buildToolbarControls();
 prefs = await invoke<GrabbyPrefs>("get_prefs");
+syncMenuState();
 applyTheme(prefs.theme);
 syncToolbar();
 const initial = await invoke<InitialPayload | null>("get_initial_image");

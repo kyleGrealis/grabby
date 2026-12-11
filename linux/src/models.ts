@@ -90,9 +90,10 @@ export const TOOL_DEFS: readonly { id: ToolName; label: string; key: string; svg
   },
 ];
 
-export type FrameBackdrop = "slate" | "ocean" | "sunset" | "light";
+export type FramePreset = "slate" | "ocean" | "sunset" | "light";
+export type FrameBackdrop = FramePreset | "custom";
 
-export const FRAME_GRADIENTS: Record<FrameBackdrop, [string, string]> = {
+export const FRAME_GRADIENTS: Record<FramePreset, [string, string]> = {
   slate: ["#1c212e", "#333d52"],
   ocean: ["#143d6b", "#247a9e"],
   sunset: ["#d95247", "#f59e42"],
@@ -105,6 +106,26 @@ export interface FrameStyle {
   cornerRadius: number;
   shadowRadius: number;
   background: FrameBackdrop;
+  customColor?: string;
+}
+
+/** Shift a 6-digit hex color by delta (-255..255) for custom gradients. */
+function shiftHex(hex: string, delta: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return hex;
+  const clamp = (n: number) => Math.max(0, Math.min(255, n));
+  const r = clamp(parseInt(clean.slice(0, 2), 16) + delta);
+  const g = clamp(parseInt(clean.slice(2, 4), 16) + delta);
+  const b = clamp(parseInt(clean.slice(4, 6), 16) + delta);
+  return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
+}
+
+export function resolveFrameGradient(frame: FrameStyle): [string, string] {
+  if (frame.background === "custom") {
+    const base = frame.customColor || "#6366f1";
+    return [base, shiftHex(base, -28)];
+  }
+  return FRAME_GRADIENTS[frame.background];
 }
 
 export interface Annotation {

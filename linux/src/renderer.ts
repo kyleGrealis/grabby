@@ -1,9 +1,9 @@
 import {
   Annotation,
-  FRAME_GRADIENTS,
   FrameStyle,
   Rect,
   annotationRect,
+  resolveFrameGradient,
 } from "./models.ts";
 
 function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -130,7 +130,7 @@ export function renderAnnotatedCanvas(
     framed.height = current.height + pad * 2;
     const fctx = framed.getContext("2d")!;
 
-    const [c1, c2] = FRAME_GRADIENTS[frame.background];
+    const [c1, c2] = resolveFrameGradient(frame);
     const grad = fctx.createLinearGradient(0, 0, framed.width, framed.height);
     grad.addColorStop(0, c1);
     grad.addColorStop(1, c2);
