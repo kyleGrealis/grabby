@@ -377,6 +377,8 @@ struct EditorWindowView: View {
                 } label: {
                     Label("Frame", systemImage: "macwindow")
                         .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(
@@ -386,6 +388,7 @@ struct EditorWindowView: View {
                         .foregroundStyle(viewModel.frameStyle.enabled ? Color.white : Color.primary)
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .floatingTip("frame", "Rounded shadow frame", model: hoverTip)
 
                 if viewModel.frameStyle.enabled {

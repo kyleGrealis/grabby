@@ -6,6 +6,15 @@ Entries are ordered chronologically with newest entries at the top.
 
 ---
 
+## 2026-12-11: PipeWire Source Filtering & Native Popover/Swatch Controls on Linux
+
+- **Context / Problem**: Bare `wf-recorder --audio` defaulted to PipeWire desktop monitor sinks instead of microphones, and native HTML `<select>` dropdowns in WebKitGTK frequently failed to commit selections under Wayland/Niri.
+- **Decision Taken**: Enumerated non-monitor PipeWire/PulseAudio inputs via `pactl list sources` (persisted in `~/.config/grabby/prefs.json` alongside a custom `save_dir`), replaced the Linux frame dropdown with 4 gradient swatch buttons + `<input type="color">`, and moved capture/mic/theme controls into an in-app `popover="auto"` toolbar menu.
+- **Rationale & Trade-offs**: Keeps Grabby 100% compositor-agnostic with 0 MB idle RAM while eliminating WebKitGTK `<select>` bugs and matching macOS menu bar ergonomics. Personal top-bar integration lives separately in `dotfiles` as a Noctalia plugin.
+- **Related Files**: `linux/src-tauri/src/main.rs`, `linux/index.html`, `linux/src/main.ts`, `linux/src/models.ts`, `linux/src/renderer.ts`
+
+---
+
 ## 2026-12-11: Use `AVCaptureSession` + Device Picker for macOS Mic Recording
 
 - **Context / Problem**: Feeding macOS 15+ `SCStreamOutputType.microphone` buffers directly into `AVAssetWriterInput` produced full-scale clipping static on mono 24-bit USB microphones (e.g., Shure MV7+), and users could not select a specific input device inside Grabby.

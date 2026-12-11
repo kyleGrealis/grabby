@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Development]
 
+## [0.2.2] - 2026-12-11
+
+### Added
+- **PipeWire microphone picker & toolbar menu on Linux:** Choose any PipeWire/PulseAudio microphone (skipping desktop monitor sinks), mute audio, trigger delayed or fullscreen captures, and toggle cursor/theme from a new compositor-agnostic menu button next to Redo.
+- **Custom frame color wheel & clickable swatches on Linux:** Replaced the frame backdrop dropdown with 4 gradient swatches (`Slate`, `Ocean`, `Sunset`, `Light`) plus a 5th custom color-wheel picker.
+- **Wrapped, resizable text callouts:** Long text callouts now wrap onto multiple lines automatically with a draggable right-edge handle to adjust width on both Linux and macOS.
+- **Persistent custom save folder:** Pick any save directory via *Choose Save Folder...* on both Linux and macOS, persisted across restarts and reboots.
+
+### Changed
+- **Fatter default line thicknesses:** Shifted stroke presets to `Thin` (`4.5`), `Med` (`7.5`, new default), and `Bold` (`11`) across Linux and macOS.
+
+### Fixed
+- **macOS `Frame` toolbar button wrap:** Locked the `Frame` button to a single line so narrower screenshots never wrap it onto two lines.
+
 ## [0.2.1] - 2026-12-11
 
 ### Added
