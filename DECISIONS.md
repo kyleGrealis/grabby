@@ -6,6 +6,15 @@ Entries are ordered chronologically with newest entries at the top.
 
 ---
 
+## 2026-12-11: Use `AVCaptureSession` + Device Picker for macOS Mic Recording
+
+- **Context / Problem**: Feeding macOS 15+ `SCStreamOutputType.microphone` buffers directly into `AVAssetWriterInput` produced full-scale clipping static on mono 24-bit USB microphones (e.g., Shure MV7+), and users could not select a specific input device inside Grabby.
+- **Decision Taken**: Replaced `SCStream` microphone capture with `AVCaptureSession` + `AVCaptureAudioDataOutput` delivering explicit 16-bit 48 kHz mono interleaved PCM re-timed onto `CMClockGetHostTimeClock()`, paired with a menu bar **Microphone** submenu persisted in `AppPreferences`.
+- **Rationale & Trade-offs**: AVFoundation automatically resamples and downmixes any connected mic (USB mono, built-in stereo, Bluetooth) without static, and microphone recording now works on macOS 14+ instead of 15+ only. Slightly more capture lifecycle code (`startRunning`/`stopRunning` + PTS clock conversion).
+- **Related Files**: `macos/Sources/Grabby/ScreenRecorder.swift`, `macos/Sources/Grabby/AppDelegate.swift`, `macos/Sources/Grabby/AppPreferences.swift`
+
+---
+
 ## 2026-12-08: Native `ScreenCaptureKit` Loupe Overlay & `SCStream` Mic Recording on macOS
 
 - **Context / Problem**: Apple's `/usr/sbin/screencapture -i` lacked a magnifier loupe, alignment guides, reliable tooltip/dropdown freezing with cursor preservation, and region video/GIF recording.

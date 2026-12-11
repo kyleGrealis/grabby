@@ -1,6 +1,6 @@
 [package]
 name = "grabby"
-version = "0.2.0"
+version = "0.2.1"
 description = "Fast, zero-bloat screenshot capture and annotation"
 authors = ["Kyle Grealis"]
 license = "GPL-3.0-only"

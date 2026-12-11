@@ -43,6 +43,7 @@ final class AppPreferences: ObservableObject {
     private let appearanceKey = "grabby.appearance"
     private let includeCursorKey = "grabby.includeCursor"
     private let recordAudioKey = "grabby.recordAudio"
+    private let microphoneIDKey = "grabby.microphoneID"
     private let recordingFormatKey = "grabby.recordingFormat"
     private let dismissedRecentsKey = "grabby.dismissedRecents"
 
@@ -62,6 +63,17 @@ final class AppPreferences: ObservableObject {
     @Published var recordAudio: Bool {
         didSet {
             UserDefaults.standard.set(recordAudio, forKey: recordAudioKey)
+        }
+    }
+
+    /// Selected microphone AVCaptureDevice.uniqueID, or nil for System Default.
+    @Published var microphoneID: String? {
+        didSet {
+            if let microphoneID, !microphoneID.isEmpty {
+                UserDefaults.standard.set(microphoneID, forKey: microphoneIDKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: microphoneIDKey)
+            }
         }
     }
 
@@ -93,6 +105,9 @@ final class AppPreferences: ObservableObject {
         } else {
             self.recordAudio = UserDefaults.standard.bool(forKey: recordAudioKey)
         }
+
+        let savedMic = UserDefaults.standard.string(forKey: microphoneIDKey)
+        self.microphoneID = (savedMic?.isEmpty == false) ? savedMic : nil
 
         let savedFormat = UserDefaults.standard.string(forKey: recordingFormatKey)
             .flatMap(RecordingFormat.init(rawValue:)) ?? .mp4

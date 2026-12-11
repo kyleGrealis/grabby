@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Development]
 
+## [0.2.1] - 2026-12-11
+
+### Added
+- **Microphone selector on macOS:** Pick any connected audio input (or System Default) directly from the new **Microphone** submenu in the menu bar, with your choice saved automatically.
+
+### Fixed
+- **Clean microphone audio on macOS:** Fixed clipping static when recording with mono USB microphones (such as the Shure MV7+) and enabled microphone recording on macOS 14+ instead of macOS 15+ only.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

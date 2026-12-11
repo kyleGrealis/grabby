@@ -9,8 +9,9 @@ import UniformTypeIdentifiers
 
 /// Captures a selected display region to H.264 MP4 via ScreenCaptureKit + AVAssetWriter,
 /// and optionally converts the finished clip to a looping GIF using native ImageIO.
-final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private var stream: SCStream?
+    private var audioSession: AVCaptureSession?
     private var assetWriter: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var audioInput: AVAssetWriterInput?
@@ -26,7 +27,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         display: FrozenDisplay,
         viewRect: CGRect,
         includeCursor: Bool,
-        recordAudio: Bool
+        recordAudio: Bool,
+        microphoneID: String? = nil
     ) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let scDisplay = content.displays.first(where: { $0.displayID == display.displayID }) else {
@@ -36,13 +38,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         // Request mic permission only when audio recording is enabled
         var micEnabled = false
         if recordAudio {
-            if #available(macOS 15.0, *) {
-                let status = AVCaptureDevice.authorizationStatus(for: .audio)
-                if status == .authorized {
-                    micEnabled = true
-                } else if status == .notDetermined {
-                    micEnabled = await AVCaptureDevice.requestAccess(for: .audio)
-                }
+            let status = AVCaptureDevice.authorizationStatus(for: .audio)
+            if status == .authorized {
+                micEnabled = true
+            } else if status == .notDetermined {
+                micEnabled = await AVCaptureDevice.requestAccess(for: .audio)
             }
         }
 
@@ -65,6 +65,23 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         let pixelW = max(16, (Int((quartzRect.width * scale).rounded()) / 2) * 2)
         let pixelH = max(16, (Int((quartzRect.height * scale).rounded()) / 2) * 2)
 
+        // Resolve selected microphone (or system default) for AVCaptureSession.
+        // ScreenCaptureKit's .microphone output caused clipping static on mono
+        // USB mics (e.g., Shure MV7+), so audio capture uses AVCaptureSession.
+        let selectedMic: AVCaptureDevice? = {
+            guard micEnabled else { return nil }
+            let devices = AVCaptureDevice.DiscoverySession(
+                deviceTypes: [.microphone, .external],
+                mediaType: .audio,
+                position: .unspecified
+            ).devices
+            if let microphoneID, !microphoneID.isEmpty,
+               let match = devices.first(where: { $0.uniqueID == microphoneID }) {
+                return match
+            }
+            return AVCaptureDevice.default(for: .audio)
+        }()
+
         let config = SCStreamConfiguration()
         config.sourceRect = quartzRect
         config.width = pixelW
@@ -74,9 +91,6 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.queueDepth = 5
         config.scalesToFit = true
-        if micEnabled, #available(macOS 15.0, *) {
-            config.captureMicrophone = true
-        }
 
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("grabby-rec-\(UUID().uuidString).mp4")
@@ -115,18 +129,38 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         writer.add(input)
 
         var micInput: AVAssetWriterInput?
-        if micEnabled {
-            let audioSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 48_000,
-                AVNumberOfChannelsKey: 2,
-                AVEncoderBitRateKey: 128_000
-            ]
-            let aInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-            aInput.expectsMediaDataInRealTime = true
-            if writer.canAdd(aInput) {
-                writer.add(aInput)
-                micInput = aInput
+        var captureSession: AVCaptureSession?
+        if micEnabled, let selectedMic {
+            let session = AVCaptureSession()
+            if let devInput = try? AVCaptureDeviceInput(device: selectedMic),
+               session.canAddInput(devInput) {
+                session.addInput(devInput)
+                let audioOut = AVCaptureAudioDataOutput()
+                audioOut.audioSettings = [
+                    AVFormatIDKey: kAudioFormatLinearPCM,
+                    AVSampleRateKey: 48_000,
+                    AVNumberOfChannelsKey: 1,
+                    AVLinearPCMBitDepthKey: 16,
+                    AVLinearPCMIsFloatKey: false,
+                    AVLinearPCMIsNonInterleaved: false
+                ]
+                audioOut.setSampleBufferDelegate(self, queue: writerQueue)
+                if session.canAddOutput(audioOut) {
+                    session.addOutput(audioOut)
+                    let audioSettings: [String: Any] = [
+                        AVFormatIDKey: kAudioFormatMPEG4AAC,
+                        AVSampleRateKey: 48_000,
+                        AVNumberOfChannelsKey: 1,
+                        AVEncoderBitRateKey: 128_000
+                    ]
+                    let aInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+                    aInput.expectsMediaDataInRealTime = true
+                    if writer.canAdd(aInput) {
+                        writer.add(aInput)
+                        micInput = aInput
+                        captureSession = session
+                    }
+                }
             }
         }
         writer.startWriting()
@@ -134,6 +168,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.assetWriter = writer
         self.videoInput = input
         self.audioInput = micInput
+        self.audioSession = captureSession
         self.adaptor = pixelAdaptor
         self.sessionStarted = false
         self.isStopping = false
@@ -141,16 +176,19 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
         let scStream = SCStream(filter: filter, configuration: config, delegate: self)
         try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: writerQueue)
-        if micInput != nil, #available(macOS 15.0, *) {
-            try scStream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: writerQueue)
-        }
         self.stream = scStream
+        captureSession?.startRunning()
         try await scStream.startCapture()
     }
 
     func stop(format: RecordingFormat, discard: Bool) async -> URL? {
         writerQueue.sync {
             isStopping = true
+        }
+
+        if let session = audioSession {
+            session.stopRunning()
+            audioSession = nil
         }
 
         if let scStream = stream {
@@ -204,16 +242,41 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         }
     }
 
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        guard !isStopping,
+              sessionStarted,
+              CMSampleBufferIsValid(sampleBuffer),
+              let aInput = audioInput,
+              aInput.isReadyForMoreMediaData else { return }
+
+        // Re-time audio PTS from AVCaptureSession onto SCStream's host clock.
+        if let clock = audioSession?.synchronizationClock {
+            let hostClock = CMClockGetHostTimeClock()
+            let origPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            let hostPTS = CMSyncConvertTime(origPTS, from: clock, to: hostClock)
+            let duration = CMSampleBufferGetDuration(sampleBuffer)
+            var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: hostPTS, decodeTimeStamp: .invalid)
+            var retimed: CMSampleBuffer?
+            if CMSampleBufferCreateCopyWithNewTiming(
+                allocator: kCFAllocatorDefault,
+                sampleBuffer: sampleBuffer,
+                sampleTimingEntryCount: 1,
+                sampleTimingArray: &timing,
+                sampleBufferOut: &retimed
+            ) == noErr, let retimed {
+                aInput.append(retimed)
+                return
+            }
+        }
+        aInput.append(sampleBuffer)
+    }
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard !isStopping, CMSampleBufferIsValid(sampleBuffer) else { return }
-
-        if #available(macOS 15.0, *), type == .microphone {
-            if sessionStarted, let aInput = audioInput, aInput.isReadyForMoreMediaData {
-                aInput.append(sampleBuffer)
-            }
-            return
-        }
-
         guard type == .screen else { return }
 
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
@@ -352,7 +415,8 @@ final class RecordingSessionController {
                     display: display,
                     viewRect: viewRect,
                     includeCursor: AppPreferences.shared.includeCursor,
-                    recordAudio: AppPreferences.shared.recordAudio
+                    recordAudio: AppPreferences.shared.recordAudio,
+                    microphoneID: AppPreferences.shared.microphoneID
                 )
                 self.startTimer()
             } catch {

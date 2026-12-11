@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -161,6 +162,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordAudioItem.state = AppPreferences.shared.recordAudio ? .on : .off
         menu.addItem(recordAudioItem)
 
+        let micMenu = NSMenu()
+        let audioDevices = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.microphone, .external],
+            mediaType: .audio,
+            position: .unspecified
+        ).devices
+        let defaultMic = AVCaptureDevice.default(for: .audio)
+        let selectedMicID = AppPreferences.shared.microphoneID
+        let hasSelectedDevice = selectedMicID.map { id in audioDevices.contains(where: { $0.uniqueID == id }) } ?? false
+
+        let defaultTitle = defaultMic.map { "System Default (\($0.localizedName))" } ?? "System Default"
+        let defaultItem = NSMenuItem(title: defaultTitle, action: #selector(selectMicrophone(_:)), keyEquivalent: "")
+        defaultItem.target = self
+        defaultItem.representedObject = ""
+        defaultItem.state = (!hasSelectedDevice) ? .on : .off
+        micMenu.addItem(defaultItem)
+
+        if !audioDevices.isEmpty {
+            micMenu.addItem(.separator())
+            for device in audioDevices {
+                let item = NSMenuItem(title: device.localizedName, action: #selector(selectMicrophone(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = device.uniqueID
+                item.state = (selectedMicID == device.uniqueID) ? .on : .off
+                micMenu.addItem(item)
+            }
+        }
+        let micRoot = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
+        micRoot.submenu = micMenu
+        menu.addItem(micRoot)
+
         let appearanceMenu = NSMenu()
         for mode in AppAppearance.allCases {
             let item = NSMenuItem(title: mode.title, action: #selector(selectAppearance(_:)), keyEquivalent: "")
@@ -261,6 +293,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleRecordAudio() {
         AppPreferences.shared.recordAudio.toggle()
+    }
+
+    @objc private func selectMicrophone(_ sender: NSMenuItem) {
+        let uid = sender.representedObject as? String
+        AppPreferences.shared.microphoneID = (uid?.isEmpty == false) ? uid : nil
     }
 
     @objc private func selectAppearance(_ sender: NSMenuItem) {
